@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  test:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +28,21 @@ jobs:
         run: npm audit --audit-level=high
       - name: Test the app
         run: npm test
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download Electron (checked against its published checksums)
+        run: node node_modules/electron/install.js
       - name: Build the installer
         run: npm run dist
       - name: Install it and open a PDF
@@ -58,7 +73,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [test, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

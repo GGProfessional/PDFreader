@@ -1,10 +1,11 @@
 import { _electron, expect } from "@playwright/test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+// No trailing separator: on Windows, Playwright quotes arguments, and a final backslash would escape the quote.
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const tempFolder = () => mkdtempSync(join(tmpdir(), "folio-test-"));
 
 /** Writes a small PDF: one string per line, one list of lines per page, and optional links on page 1. */
@@ -40,8 +41,8 @@ export const useProxy = (port) => { proxy = port; };
 export async function launch(folder, ...files) {
   const args = [root, ...files, `--user-data-dir=${folder}`];
   if (proxy) args.push(`--proxy-server=127.0.0.1:${proxy}`, "--proxy-bypass-list=<-loopback>");
-  if (process.getuid?.() === 0) args.push("--no-sandbox"); // Chromium's sandbox does not run as root
-  const app = await _electron.launch({ args, cwd: root });
+  const chromiumSandbox = process.getuid?.() !== 0; // it does not run as root
+  const app = await _electron.launch({ args, cwd: root, chromiumSandbox, timeout: 30_000 });
   const page = await app.firstWindow();
   await page.waitForFunction(() => document.readyState === "complete");
   return { app, page };
