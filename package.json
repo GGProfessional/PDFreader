@@ -19,7 +19,7 @@
     "smoke": "node test/smoke.mjs"
   },
   "devDependencies": {
-    "@fontsource-variable/hanken-grotesk": "5.2.8",
+    "@fontsource-variable/hanken-grotesk": "5.3.1",
     "@playwright/test": "1.66.1",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
