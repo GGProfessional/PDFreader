@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(here, "node_modules/pdfjs-dist");
 const fontDir = join(here, "node_modules/@fontsource-variable/hanken-grotesk");
-const text = (path) => readFileSync(path, "utf8");
+// Browsers turn CRLF into LF before they check the script against its hash, so the hash needs LF too.
+const text = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 const names = (dir, test) => readdirSync(join(dist, dir)).filter((n) => test.test(n)).map((n) => [n, readFileSync(join(dist, dir, n))]);
 
 function bundle(id, files) {
