@@ -1,6 +1,6 @@
 import { createServer } from "node:net";
 import { expect, test } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { documentReady, launch, selectLines, tempFolder, writePdf, useProxy } from "./helpers.mjs";
 
@@ -122,7 +122,7 @@ test("a backup moves notes and highlights, and a bad one changes nothing", async
   await page.locator("#btn-more").click();
   await page.locator("#menu button", { hasText: "Back up" }).click();
   await expect.poll(() => { try { return JSON.parse(readFileSync(saved, "utf8")).notes[0].text; } catch { return null; } }).toBe("Carry me over");
-  await app.close();
+  await app.close(); // straight away: closing must not lose a file that is still being saved
 
   ({ app, page } = await launch(tempFolder(), pdf));
   await documentReady(page, "a.pdf");
@@ -181,4 +181,23 @@ test("the app itself contacts nobody", async () => {
     await app.close();
     expect(contacted).toEqual([]);
   } finally { useProxy(0); server.close(); }
+});
+
+test("closing waits for a file that is still being saved", async () => {
+  const folder = tempFolder();
+  const { app, page } = await launch(folder);
+  const saved = join(folder, "large.bin");
+  const size = 150_000_000;
+  await app.evaluate(({ session }, path) => session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path)), saved);
+  const started = app.evaluate(({ session, app: electron }) => new Promise((done) => session.defaultSession.once("will-download", () => { setImmediate(() => electron.quit()); done(); })));
+  const closed = app.waitForEvent("close");
+  await page.evaluate((bytes) => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+    link.download = "large.bin";
+    link.click();
+  }, size);
+  await started;
+  await closed;
+  expect(statSync(saved).size).toBe(size);
 });

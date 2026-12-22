@@ -18,6 +18,8 @@ const HOME = "app://reader/";
 let win = null;
 let pageReady = false;
 const waiting = []; // PDFs to open once the page is ready
+const saving = new Set(); // files being written to disk
+let closeAfterSaving = false;
 const tickets = new Map(); // one-time address -> path of a PDF the person opened
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -79,7 +81,11 @@ function lockDown(ses) {
   ses.setPermissionCheckHandler((_contents, permission) => allowed.has(permission));
   ses.setDevicePermissionHandler(() => false);
   // Only files the page made itself (copies, notes, backups) can be saved; Electron asks where.
-  ses.on("will-download", (event, item) => { if (!item.getURL().startsWith(`blob:${HOME.slice(0, -1)}`)) event.preventDefault(); });
+  ses.on("will-download", (event, item) => {
+    if (!item.getURL().startsWith(`blob:${HOME.slice(0, -1)}`)) return event.preventDefault();
+    saving.add(item);
+    item.once("done", () => { saving.delete(item); if (closeAfterSaving && !saving.size) win?.close(); });
+  });
 }
 
 /** Links in a PDF can point anywhere, so the person sees the real address before anything opens. */
@@ -150,12 +156,20 @@ function createWindow() {
     win?.loadURL(HOME);
   });
   win.on("blur", () => win.webContents.session.flushStorageData());
-  win.on("close", () => {
+  win.on("close", (event) => {
+    // Quitting cancels an unfinished save and deletes the file, so let it finish. Not forever, though.
+    if (saving.size && !closeAfterSaving) {
+      event.preventDefault();
+      closeAfterSaving = true;
+      setTimeout(() => { saving.clear(); win?.close(); }, 10_000);
+      return;
+    }
+    if (saving.size) return event.preventDefault();
     win.webContents.session.flushStorageData();
     const size = win.getNormalBounds();
     try { writeFileSync(boundsFile(), JSON.stringify({ width: size.width, height: size.height, maximized: win.isMaximized() })); } catch { /* not important */ }
   });
-  win.on("closed", () => { win = null; });
+  win.on("closed", () => { win = null; closeAfterSaving = false; });
   win.loadURL(HOME);
 }
 
