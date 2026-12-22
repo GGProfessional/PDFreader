@@ -49,7 +49,7 @@ npm run dist     # build the Windows installer into release/
 | `desktop/` | The Windows app around the page |
 | `test/` | Tests of the app, and a check of the finished installer |
 
-To publish a version, change `version` in `package.json`, then push a matching tag such as `v1.0.1`. GitHub builds, tests and releases the installer.
+To publish a version, change `version` in `package.json`, then publish a [new release](https://github.com/GGProfessional/PDFreader/releases/new) with a matching tag such as `v1.0.1`. GitHub builds and tests the installer and adds it to the release a few minutes later.
 
 ## Third-party software
 

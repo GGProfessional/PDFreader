@@ -94,4 +94,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" Folio-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Folio $TAG" --generate-notes
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" Folio-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" Folio-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Folio $TAG" --generate-notes
+          fi
