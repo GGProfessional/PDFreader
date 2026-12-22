@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download Electron (checked against its published checksums)
+        run: node node_modules/electron/install.js
+      - name: Check the dependencies for known problems
+        run: npm audit --audit-level=high
+      - name: Test the app
+        run: npm test
+      - name: Build the installer
+        run: npm run dist
+      - name: Install it and open a PDF
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/Folio-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Folio.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Folio.exe was not installed' }
+          Get-Process Folio -ErrorAction SilentlyContinue | Stop-Process -Force
+          node test/smoke.mjs $exe.FullName release/smoke.png
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Write the checksum
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/Folio-Setup-*.exe
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Out-File release/SHA256SUMS.txt -Encoding ascii
+          Get-Content release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: |
+            release/Folio-Setup-*.exe
+            release/SHA256SUMS.txt
+            release/smoke.png
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+      - name: Check the installer
+        run: sha256sum --check SHA256SUMS.txt
+      - name: Record where the installer was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Folio-Setup-*.exe
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" Folio-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Folio $TAG" --generate-notes

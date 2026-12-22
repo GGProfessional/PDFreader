@@ -1,0 +1,101 @@
+{
+  "name": "folio-pdf-reader",
+  "productName": "Folio",
+  "version": "1.0.0",
+  "description": "A calm PDF reader with highlights and notes that stay on your computer.",
+  "author": "GGProfessional",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "npm run build && playwright test",
+    "dist": "npm run build && electron-builder --win --publish never",
+    "smoke": "node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/hanken-grotesk": "5.2.8",
+    "@playwright/test": "1.66.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "pdfjs-dist": "6.5.438"
+  },
+  "build": {
+    "appId": "app.folio.reader",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "desktop/**",
+      "dist/pdf-reader.html",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "asar": true,
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      }
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "artifactName": "Folio-Setup-${version}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "packElevateHelper": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ]
+    },
+    "npmRebuild": false,
+    "extraFiles": [
+      {
+        "from": "licenses",
+        "to": "licenses"
+      }
+    ]
+  },
+  "overrides": {
+    "tar": "8.1.12",
+    "plist": "6.0.1",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "minimatch@^10.0.0": "11.0.21",
+    "@electron/universal": {
+      "minimatch@^9.0.0": "11.0.21"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GGProfessional/PDFreader.git"
+  }
+}

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Folio PDF reader</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only the one script in this file may run, and no network requests are possible. (app: is the desktop app itself.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src {{SCRIPT_HASH}} 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src blob: data: app:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 2h14l6 6v22H6z' fill='%23141414'/%3E%3Cpath d='M10 15h12v5H10z' fill='%23ffe45c'/%3E%3C/svg%3E">
+<style>/*{{FONT_CSS}}*/</style>
+<style>/*{{PDFJS_CSS}}*/</style>
+<style>/*{{APP_CSS}}*/</style>
+</head>
+<body data-state="empty">
+
+<svg hidden>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3.5 18.5v-12a1 1 0 0 1 1-1h5l2 2.5h7a1 1 0 0 1 1 1v2M3.5 18.5l2.6-7.3a1 1 0 0 1 1-.7h13.4a.7.7 0 0 1 .7 1l-2.5 6.9a1 1 0 0 1-1 .6H4.3z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5.5 12h13M12 5.5v13"/></symbol>
+  <symbol id="i-fitw" viewBox="0 0 24 24"><path d="M4 5v14M20 5v14M7.5 12h9M9.5 9.5 7 12l2.5 2.5M14.5 9.5 17 12l-2.5 2.5"/></symbol>
+  <symbol id="i-fitp" viewBox="0 0 24 24"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"/><rect x="9" y="8" width="6" height="8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4L19.5 9M19.5 4v5h-5"/></symbol>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M6.5 4h11v16L12 15.5 6.5 20z"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></g></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m14.5 5 4.5 4.5-8 8H6.5V13zM4.5 21h15"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4.5h14v10l-5 5H5zM14 19.5v-5h5M8.5 9h7M8.5 12.5h3.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 5.5v-1h-11v11h1"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4.5v10M8 11l4 4 4-4M5 19.5h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.5h5V7M7 7l.800 12.5h8.4L17 7"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></symbol>
+</svg>
+
+<div id="app">
+  <header id="bar">
+    <div class="group">
+      <button class="icon doc" id="btn-home" title="All files" aria-label="Back to all files"><svg><use href="#i-back"/></svg></button>
+      <button class="icon doc" id="btn-sidebar" title="Sidebar (S)" aria-label="Toggle sidebar" aria-expanded="false"><svg><use href="#i-sidebar"/></svg></button>
+      <span id="doc-name" class="doc"></span>
+    </div>
+    <div class="group doc" id="mid">
+      <button class="icon wide" id="btn-prev" title="Previous page (←)" aria-label="Previous page"><svg><use href="#i-up"/></svg></button>
+      <button class="icon wide" id="btn-next" title="Next page (→)" aria-label="Next page"><svg><use href="#i-down"/></svg></button>
+      <input id="page-input" inputmode="numeric" autocomplete="off" title="Go to page (G)" aria-label="Page number"><span id="page-total"></span>
+      <button class="icon wide" id="btn-out" title="Zoom out (Ctrl −)" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button>
+      <button id="btn-zoom" title="Zoom level" aria-haspopup="menu" aria-expanded="false">100%</button>
+      <button class="icon wide" id="btn-in" title="Zoom in (Ctrl +)" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="group end">
+      <button class="icon doc" id="btn-search" title="Search (Ctrl+F)" aria-label="Search"><svg><use href="#i-search"/></svg></button>
+      <button class="icon doc wide" id="btn-mark" title="Bookmark this page (B)" aria-label="Bookmark this page" aria-pressed="false"><svg><use href="#i-mark"/></svg></button>
+      <button id="btn-notes" title="Notes (N)" aria-label="Notes" aria-expanded="false"><svg><use href="#i-note"/></svg><span>Notes</span></button>
+      <button class="icon" id="btn-more" title="More" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg><use href="#i-more"/></svg></button>
+    </div>
+    <div id="progress" hidden></div>
+  </header>
+
+  <div id="work">
+    <main id="main">
+      <aside id="side" aria-label="Sidebar" hidden>
+        <div role="tablist" id="tabs">
+          <button role="tab" data-tab="pages" aria-selected="true">Pages</button>
+          <button role="tab" data-tab="outline" aria-selected="false">Contents</button>
+          <button role="tab" data-tab="marks" aria-selected="false">Saved</button>
+          <button role="tab" data-tab="hits" aria-selected="false" hidden>Results</button>
+        </div>
+        <div class="panel" id="panel-pages" role="tabpanel"></div>
+        <div class="panel" id="panel-outline" role="tabpanel" hidden></div>
+        <div class="panel" id="panel-marks" role="tabpanel" hidden></div>
+        <div class="panel" id="panel-hits" role="tabpanel" hidden></div>
+      </aside>
+      <div id="stage">
+        <div id="viewer-container" tabindex="0" aria-label="Document"><div id="viewer" class="pdfViewer"></div></div>
+        <form id="find" role="search" hidden>
+          <input id="find-input" type="text" placeholder="Search" aria-label="Search this document" autocomplete="off" spellcheck="false">
+          <output id="find-count" aria-live="polite"></output>
+          <button type="button" class="icon" id="find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match"><svg><use href="#i-up"/></svg></button>
+          <button type="button" class="icon" id="find-next" title="Next match (Enter)" aria-label="Next match"><svg><use href="#i-down"/></svg></button>
+          <button type="button" class="icon text" id="find-case" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
+          <button type="button" class="icon text" id="find-word" title="Whole words only" aria-label="Whole words only" aria-pressed="false"><u>ab</u></button>
+          <button type="button" class="icon" id="find-list" title="List all results" aria-label="List all results"><svg><use href="#i-list"/></svg></button>
+          <button type="button" class="icon" id="find-close" title="Close (Esc)" aria-label="Close search"><svg><use href="#i-close"/></svg></button>
+        </form>
+      </div>
+    </main>
+
+    <section id="welcome">
+      <div class="intro">
+        <button id="welcome-open">
+          <strong>Open a PDF</strong>
+          <span>Drop a file here, or click to choose one</span>
+        </button>
+        <div id="recents" hidden>
+          <div class="row"><h2>Recent</h2><button class="link" id="recents-clear">Clear all</button></div>
+          <ul id="recents-list"></ul>
+        </div>
+        <p class="note" id="privacy">Your files, highlights and notes stay in this browser. Nothing is uploaded.</p>
+      </div>
+    </section>
+
+    <aside id="notes" aria-label="Notes" hidden>
+      <div id="notes-grip" role="separator" aria-orientation="vertical" aria-label="Resize notes"></div>
+      <div class="head"><div id="note-tabs" role="tablist" aria-label="Notes"></div><button class="icon" id="note-add" title="New note" aria-label="New note"><svg><use href="#i-plus"/></svg></button><button class="icon" id="notes-close" title="Close notes (N)" aria-label="Close notes"><svg><use href="#i-close"/></svg></button></div>
+      <textarea id="notes-text" role="tabpanel" aria-label="Your notes" placeholder="Write here while you read. These notes stay the same whichever PDF is open."></textarea>
+      <div class="row foot"><span id="notes-status" class="note" role="status"></span><span class="group">
+        <button class="icon" id="notes-copy" title="Copy this note" aria-label="Copy this note"><svg><use href="#i-copy"/></svg></button>
+        <button class="icon" id="notes-save" title="Save as a text file" aria-label="Save as a text file"><svg><use href="#i-save"/></svg></button></span></div>
+    </aside>
+  </div>
+</div>
+
+<div id="pop" role="toolbar" aria-label="Selected text" hidden></div>
+<div id="drop" hidden><strong>Drop to open</strong></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="menu" role="menu" hidden></div>
+<input type="file" id="backup-file" accept="application/json,.json" hidden>
+<input type="file" id="file" accept="application/pdf,.pdf" hidden>
+
+<dialog id="dlg-password"><form method="dialog">
+  <h2>This PDF is locked</h2>
+  <p id="pw-msg">Enter the password to open it.</p>
+  <input type="password" id="pw" aria-label="Password" autocomplete="off">
+  <footer><button type="button" data-close>Cancel</button><button class="primary" value="ok">Open</button></footer>
+</form></dialog>
+
+<dialog id="dlg-text" class="big"><div class="in">
+  <h2>Extracted text</h2>
+  <div class="row"><div class="seg"><button data-scope="page" aria-pressed="true">Current page</button><button data-scope="all" aria-pressed="false">Whole document</button></div><span id="text-info"></span></div>
+  <textarea id="text-out" readonly aria-label="Extracted text"></textarea>
+  <footer><button data-close>Close</button><button id="text-save">Save as .txt</button><button class="primary" id="text-copy">Copy</button></footer>
+</div></dialog>
+
+<dialog id="dlg-print"><form method="dialog">
+  <h2>Print</h2>
+  <label><input type="radio" name="range" value="all" checked> <span id="print-all">All pages</span></label>
+  <label><input type="radio" name="range" value="current"> <span id="print-current">Current page</span></label>
+  <label><input type="radio" name="range" value="custom"> Pages <input id="print-range" placeholder="1-5, 8" aria-label="Page range" autocomplete="off"></label>
+  <p id="print-info" class="note" aria-live="polite"></p>
+  <footer><button type="button" data-close>Cancel</button><button class="primary" id="print-go" value="ok">Print</button></footer>
+</form></dialog>
+
+<dialog id="dlg-keys"><div class="in">
+  <h2>Keyboard shortcuts</h2>
+  <dl id="keys"></dl>
+  <footer><button class="primary" data-close>Done</button></footer>
+</div></dialog>
+
+<div id="print-area"></div>
+
+<script type="module">
+/*{{APP_JS}}*/
+</script>
+
+<!-- Embedded libraries, compressed. Nothing below this line is written by hand. See the third-party licences at the end. -->
+<!--{{BUNDLES}}-->
+</body>
+</html>

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+test-results/
+playwright-report/
+.DS_Store
+.env*
+test-results/
