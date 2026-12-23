@@ -1,0 +1,22 @@
+.scan-band { position: fixed; z-index: 30; pointer-events: none; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 1px rgb(0 0 0 / .45); }
+.scan-loupe { position: fixed; z-index: 45; pointer-events: none; padding: 5px; border-radius: 12px; background: var(--bar); box-shadow: var(--float); }
+.scan-loupe canvas { display: block; width: 121px; height: 121px; border-radius: 8px; }
+.scan-loupe span { display: flex; align-items: center; justify-content: center; gap: 7px; height: 28px; font-variant-numeric: tabular-nums; }
+.scan-loupe i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); }
+.scan-chip { flex: none; width: 34px; height: 34px; margin: 0 4px 0 0; border-radius: 8px; border: 1px solid var(--line); }
+.scan-recent { display: flex; margin-left: 4px; padding-left: 5px; border-left: 1px solid var(--line); }
+.scan-recent .icon { width: 26px; }
+.scan-recent i { width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--line); }
+.scan-table { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 8px; }
+.scan-table table { border-collapse: collapse; min-width: 100%; }
+.scan-table td { min-width: 70px; padding: 5px 9px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.scan-table td:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--field); }
+.scan-table th { padding: 0; background: var(--field); border: 1px solid var(--line); font-weight: 400; width: 26px; }
+.scan-table th button { width: 100%; min-width: 24px; min-height: 22px; color: var(--mute); border-radius: 0; }
+.scan-table th button:hover { color: var(--bad); background: var(--hover); }
+.scan-code { display: grid; gap: 8px; padding: 12px; border-radius: 9px; background: var(--field); }
+.scan-code p { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; max-height: 180px; overflow: auto; font-size: 15px; }
+.scan-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.scan-compare > span { display: grid; gap: 4px; justify-items: center; align-content: start; }
+.scan-sheet { height: min(38vh, 380px); display: grid; place-items: center; }
+.scan-sheet canvas { max-width: 100%; max-height: min(38vh, 380px); box-shadow: var(--sheet); }

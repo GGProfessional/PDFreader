@@ -20,6 +20,10 @@ The app does not update itself. To update, install a newer release over the old 
 - Notes: one panel with tabs, beside any PDF you read
 - Light and dark mode, and keyboard shortcuts (press `?` for the list)
 
+## Folio Max
+
+[Folio Max](max/README.md) is a second, much larger edition for those who want everything: tabs, split view, drawing and signing, tools for whole PDFs, text recognition, flashcards and [a lot more](max/FEATURES.md). It installs beside Folio with its own data, and can take over your notes and highlights. Its installer, `Folio-Max-Setup-….exe`, is in the same list of [releases](https://github.com/GGProfessional/PDFreader/releases).
+
 ## Bring notes from the browser version
 
 1. In the browser version, open the **⋯** menu and choose **Back up notes and highlights**. An older copy without that option has to be replaced by `pdf-reader.html` from this version first: save it over the old file, in the same place.

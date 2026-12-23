@@ -1,0 +1,46 @@
+.tools-bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.tools-bar .note { margin: 0 10px; }
+.tools-bar .button.primary { margin-left: auto; }
+.overlay.tools-organise .overlay-root, .overlay.tools-compare .overlay-root { display: flex; flex-direction: column; overflow: hidden; }
+.tools-grid { position: relative; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; align-content: start; padding: 14px; outline: none; user-select: none; touch-action: pan-y; }
+.tools-page { padding: 10px 10px 0; border-radius: 9px; cursor: grab; content-visibility: auto; contain-intrinsic-size: 168px 200px; }
+.tools-page:hover { background: var(--hover); }
+.tools-page[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
+.tools-grid:focus-visible .tools-page.at { outline: 2px solid var(--ink); }
+.tools-frame { width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
+.tools-frame .sheet { background: #fff; box-shadow: var(--sheet); max-height: 100%; transition: transform .15s; }
+.tools-frame canvas { display: block; width: 100%; height: 100%; }
+.tools-page b { display: block; padding: 0 2px; text-align: center; font-weight: 500; line-height: 28px; font-size: 12.500px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools-grid.moving, .tools-grid.moving .tools-page { cursor: grabbing; }
+.tools-grid.moving .tools-page[aria-selected=true] { opacity: .5; }
+.tools-drop { position: absolute; width: 4px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 1px var(--desk); pointer-events: none; }
+.tools-crop-frame { position: absolute; z-index: 20; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); pointer-events: none; }
+.page:has(> .tools-crop-frame) { overflow: hidden; }
+.tools-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tools-files > li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 8px; background: var(--field); cursor: grab; }
+.tools-files > li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools-files > li input { width: 130px; }
+.tools-preview { display: block; margin: 0 auto; max-height: 260px; background: #fff; box-shadow: var(--sheet); }
+.tools-sizes { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px 12px; }
+.tools-sizes i { height: 16px; min-width: 3px; border-radius: 4px; background: var(--mute); }
+.tools-sizes i.new { background: var(--accent); }
+.tools-facts { margin: 0; display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 7px 20px; }
+.tools-facts dt { color: var(--mute); }
+.tools-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.tools-facts small { white-space: pre; }
+.tools-compare .tools-bar { gap: 6px; }
+.tools-key { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 12.500px; color: var(--mute); }
+.tools-key i { width: 16px; height: 12px; border-radius: 3px; margin-left: 8px; }
+.tools-compare i.gone { background: rgb(224 49 49 / .32); }
+.tools-compare i.added { background: rgb(25 113 224 / .3); }
+.tools-both { flex: 1; min-height: 0; display: flex; }
+.tools-changes { flex: none; width: 170px; overflow: auto; padding: 8px; background: var(--bar); border-right: 1px solid var(--line); }
+.tools-changes button { width: 100%; padding: 7px 10px; display: flex; justify-content: space-between; text-align: left; }
+.tools-changes button:hover { background: var(--hover); }
+.tools-changes [aria-selected=true] { background: var(--accent) !important; color: var(--on-accent); }
+.tools-sides { flex: 1; min-width: 0; overflow: auto; display: flex; justify-content: center; align-items: flex-start; gap: 16px; padding: 12px 16px; }
+.tools-sides figure { margin: 0; }
+.tools-sides figcaption { padding: 2px 0 8px; font-size: 13px; color: var(--mute); }
+.tools-sides .sheet { position: relative; background: #fff; box-shadow: var(--sheet); }
+.tools-sides canvas { display: block; width: 100%; }
+.tools-sides .sheet i { position: absolute; border-radius: 2px; }
