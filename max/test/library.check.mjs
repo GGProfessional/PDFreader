@@ -408,7 +408,7 @@ try {
   await theme("Ink");
   await shot("home-dark");
   await theme("Paper");
-  const menu = async (name, item) => { await page.evaluate(() => document.getElementById("toasts").replaceChildren()); await page.locator(`.library-card button[aria-label="More for ${name}"]`).click({ force: true }); await page.locator("#menu button", { hasText: item }).first().click(); };
+  const menu = async (name, item) => { await page.evaluate(() => document.getElementById("toasts").replaceChildren()); await page.locator(`.library-card button[aria-label="More for ${name}"]`).click(); await page.locator("#menu button", { hasText: item }).first().click(); };
   await menu("mixed", "Tags and collections");
   await page.locator('dialog[open] input[aria-label="Tags"]').fill("lamps, #study");
   await page.locator('dialog[open] input[aria-label="New collection"]').fill("Thesis");

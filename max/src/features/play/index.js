@@ -27,10 +27,16 @@ async function setLook(id) {
   look = look === id ? null : id;
   showLook(look);
 }
-let opening = false; // a second click while a game gets ready does not open it twice
-const once = (run) => async (from) => { if (opening) return; opening = true; try { await run(from); } finally { opening = false; } };
+let opening = null; // the game that gets ready: { id, ready }
+/** A second click while a game gets ready does not open it twice. Another game waits for it. */
+const once = (id, run) => async (from) => {
+  while (opening && opening.id !== id) await opening.ready;
+  if (opening) return;
+  const job = run(from), mine = opening = { id, ready: job.catch(() => {}) };
+  try { await job; } finally { if (opening === mine) opening = null; }
+};
 const game = (id, title, label, icon, order, keywords, run) => ({ id: `play-${id}`, title, label, icon, order, keywords, group: "Play", ribbon: "play", run });
-const big = (...args) => { const made = game(...args); return { ...made, run: once(made.run) }; };
+const big = (...args) => { const made = game(...args); return { ...made, run: once(made.id, made.run) }; };
 
 export default {
   setup() {

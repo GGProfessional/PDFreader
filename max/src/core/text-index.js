@@ -83,7 +83,7 @@ export class TextIndex {
   /** The raw text of a page, as soon as it is known. */
   page(n) {
     if (this.has(n)) return Promise.resolve(this.pages[n - 1]);
-    return new Promise((resolve) => { if (!this.waiting.has(n)) this.waiting.set(n, []); this.waiting.get(n).push(resolve); });
+    return new Promise((resolve, reject) => { if (!this.waiting.has(n)) this.waiting.set(n, []); this.waiting.get(n).push(resolve); this.ready.catch(reject); });
   }
   get complete() { return this.done === this.count; }
   /** The whole text. Wait for `ready` first if you need every page. */

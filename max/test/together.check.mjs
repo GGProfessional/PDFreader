@@ -186,7 +186,7 @@ async function closing(b, ids, waits) {
         await together.pause(wait);
         while (app.tabs.length) await folio.closeTab(app.tabs[0]);
         await together.pause(20);
-        return !!app.tab;
+        return app.tabs.some((tab) => tab.doc.source === window.kept); // the result of a tool may open
       }, { id, wait });
       if (left) problem = "a tab came back";
       ran++;

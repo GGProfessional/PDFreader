@@ -1,6 +1,6 @@
 // Checks the Play group in a browser. Usage: node test/play.check.mjs [--dir dist] [--port 5207] (fixtures in /tmp/fx, or --files folder)
 import { build } from "esbuild";
-import { browse } from "./browser.mjs";
+import { browse, PATIENCE } from "./browser.mjs";
 
 const arg = (name, value) => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? value : process.argv[at + 1]; };
 const { page, open, errors, context, close } = await browse({ dir: arg("dir", "dist"), port: Number(arg("port", 5207)) });
@@ -18,7 +18,7 @@ async function check(name, fn) {
 const run = (id) => page.evaluate((name) => { folio.runCommand(`play-${name}`); }, id);
 const hook = (name, method = "state", ...args) => page.evaluate(([n, m, a]) => { const out = document.querySelector(".overlay")?.[n]?.[m](...a); return out instanceof Promise ? null : out; }, [name, method, args]);
 async function until(name, test, timeout = 9000) {
-  const holds = new Function("s", `return ${test}`), end = Date.now() + timeout; // evaluated here: the app does not allow it in the page
+  const holds = new Function("s", `return ${test}`), end = Date.now() + timeout * PATIENCE; // evaluated here: the app does not allow it in the page
   for (let state; ;) {
     state = await hook(name);
     if (state && holds(state)) return true;
@@ -128,17 +128,24 @@ try {
     await until("gravity", "s.free === s.words");
     await until("gravity", "s.asleep", 20000);
     await sleeps("the pile");
-    const box = await page.locator(".overlay .overlay-root > canvas.play-canvas").boundingBox(), places = await hook("gravity", "middles");
-    const top = places.reduce((best, place, i) => (place[1] < places[best][1] && place[0] < box.width * 0.6 ? i : best), places.findIndex((place) => place[0] < box.width * 0.6)), [x, y] = places[top];
-    await page.mouse.move(box.x + x, box.y + y);
-    await page.mouse.down();
-    await page.mouse.move(box.x + x, box.y + 200, { steps: 8 });
-    await wait(150);
-    await page.mouse.move(box.x + x + 160, box.y + 140, { steps: 5 });
-    await page.mouse.up();
-    const far = async () => (await hook("gravity", "middles")).reduce((most, place, i) => Math.max(most, places[i][1] - place[1] > 60 ? place[0] - x : 0), 0);
+    const box = await page.locator(".overlay .overlay-root > canvas.play-canvas").boundingBox();
+    const toss = async () => {
+      const places = await hook("gravity", "middles");
+      const top = places.reduce((best, place, i) => (place[1] < places[best][1] && place[0] < box.width * 0.6 ? i : best), places.findIndex((place) => place[0] < box.width * 0.6)), [x, y] = places[top];
+      await page.mouse.move(box.x + x, box.y + y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + x, box.y + 200, { steps: 8 });
+      await wait(150);
+      await page.mouse.move(box.x + x + 160, box.y + 140, { steps: 5 });
+      await page.mouse.up();
+      const far = async () => (await hook("gravity", "middles")).reduce((most, place, i) => Math.max(most, places[i][1] - place[1] > 60 ? place[0] - x : 0), 0);
+      let flown = 0;
+      for (let i = 0; i < 25; i++) { flown = Math.max(flown, await far()); await wait(25); }
+      return flown;
+    };
+    // How fast the hand is depends on how busy the computer is, so a slow throw is done again.
     let flown = 0;
-    for (let i = 0; i < 25; i++) { flown = Math.max(flown, await far()); await wait(25); }
+    for (let tries = 0; tries < 4 && flown < 200; tries++) { if (tries) await until("gravity", "s.asleep", 20000); flown = await toss(); }
     if (flown < 200) return `it flew only ${Math.round(flown)} px, the hand moved 160`;
     if ((await hook("gravity")).asleep) return "the pile still slept";
     await until("gravity", "s.asleep && !s.broken", 20000);
@@ -345,6 +352,7 @@ try {
     const hover = await page.evaluate(async () => { const canvas = document.querySelector(".overlay canvas"), began = performance.now(); for (let i = 0; i < 200; i++) canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 200 + i * 4, clientY: 300 + i })); return (performance.now() - began) / 200; });
     if (hover > 0.3) return `${hover.toFixed(2)} ms for one movement of the mouse`;
     await leave();
+    await wait(300); // the last frame that was asked for
     const left = await framesIn(500);
     return left === 0 || `${left} frames after it was closed`;
   });

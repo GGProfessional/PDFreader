@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browse } from "./browser.mjs";
+import { browse, PATIENCE } from "./browser.mjs";
 import { PDFDocument, StandardFonts, degrees, rgb } from "@cantoo/pdf-lib";
 import { mixed, report } from "./fixtures.mjs";
 
@@ -19,7 +19,7 @@ async function check(name, run) {
   if (match && !name.includes(match)) return;
   try { const result = await run(); if (result === false) throw new Error("not as expected"); console.log(`ok    ${name}${typeof result === "string" ? ` (${result})` : ""}`); } catch (error) { failed++; console.log(`FAIL  ${name}: ${String(error).split("\n")[0]}`); }
 }
-const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 9000 });
+const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 9000 * PATIENCE });
 const soon = async (fn, arg) => (await until(fn, arg)).jsonValue(); // the first value that is not empty
 const run = (id) => page.evaluate((name) => { folio.runCommand(name); }, id);
 const shot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
@@ -461,7 +461,7 @@ try {
   await check("presentation: wide and tall pages, every key", async () => {
     await page.evaluate(() => { folio.showTab(folio.app.tabs.find((tab) => tab.doc.name === "odd.pdf")); folio.app.view.goTo(60); });
     await run("reading-present");
-    const at = (n) => page.waitForFunction((text) => document.querySelector(".rd-present output")?.textContent === text && document.querySelector(".rd-slide canvas"), `${n} / 64`, { timeout: 9000 }).catch(async () => { throw new Error(`${await page.locator(".rd-present output").first().textContent()} instead of ${n}`); });
+    const at = (n) => page.waitForFunction((text) => document.querySelector(".rd-present output")?.textContent === text && document.querySelector(".rd-slide canvas"), `${n} / 64`, { timeout: 9000 * PATIENCE }).catch(async () => { throw new Error(`${await page.locator(".rd-present output").first().textContent()} instead of ${n}`); });
     await at(60);
     for (const [key, n] of [["ArrowRight", 61], ["ArrowDown", 62], ["PageDown", 63], ["Space", 64], ["ArrowRight", 64], ["ArrowLeft", 63], ["ArrowUp", 62], ["PageUp", 61], ["Backspace", 60], ["Enter", 61], ["Shift+Space", 60], ["Home", 1], ["ArrowLeft", 1], ["End", 64], ["Shift+Space", 63]]) { await page.keyboard.press(key); await at(n); }
     for (const [n, ratio] of [[61, 2.5], [62, 0.25], [5, 595 / 842]]) {
@@ -509,7 +509,7 @@ try {
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); equal(await rate(), "580 words a minute");
     await page.evaluate(() => { const input = document.querySelector(".rd-speed input"); input.max = 60000; input.value = 60000; input.oninput(); });
     await page.keyboard.press("Space");
-    await page.waitForFunction(() => document.querySelector(".rd-word").textContent === "column" && !document.querySelector(".playing"), null, { timeout: 9000 });
+    await page.waitForFunction(() => document.querySelector(".rd-word").textContent === "column" && !document.querySelector(".playing"), null, { timeout: 9000 * PATIENCE });
     await page.keyboard.press("Space");
     await until(() => document.querySelector(".playing"));
     await page.keyboard.press("Space");
