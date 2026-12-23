@@ -198,7 +198,6 @@ textarea.library-text { flex: 1; min-height: 0; width: 100%; padding: 12px 16px 
 .library-page > * { margin: 0 0 10px; }
 .library-page :is(h2, h3, h4, h5, h6) { margin-top: 16px; line-height: 1.25; font-weight: 700; }
 .library-page > :first-child { margin-top: 0; }
-.library-page .library-goes-on { margin-bottom: 0; }
 .library-page .h1 { font-size: 22px; } .library-page .h2 { font-size: 18px; } .library-page .h3 { font-size: 16px; } .library-page :is(.h4, .h5, .h6) { font-size: 15px; }
 .library-page :is(ul, ol) { padding-left: 22px; }
 .library-page li > :is(ul, ol) { margin: 0; }

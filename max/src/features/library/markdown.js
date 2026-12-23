@@ -89,10 +89,10 @@ function blocks(lines, options, depth) {
       for (i += 2; i < lines.length && lines[i].text.includes("|") && lines[i].text.trim(); i++) body.push(row("td", cells(lines[i].text)));
       out.push(el("div", { className: "library-table" }, el("table", {}, el("thead", {}, row("th", head)), el("tbody", {}, ...pack(body)))));
     } else {
-      const part = [], end = i + 300; // a browser needs minutes for a paragraph of a hundred thousand lines, so such a one is cut
+      const part = [];
       do { if (part.length) part.push(el("br")); part.push(...inline(lines[i].text.trim(), onPlace)); i++; }
-      while (i < end && i < lines.length && lines[i].text.trim() && !/^(#{1,6}\s|\s*>|\s*(`{3,}|~{3,}))/.test(lines[i].text) && !ITEM.test(lines[i].text) && !(lines[i].text.includes("|") && mayBeRule(lines[i + 1]?.text)));
-      out.push(el("p", { className: i === end ? "library-goes-on" : "" }, ...pack(part)));
+      while (i < lines.length && lines[i].text.trim() && !/^(#{1,6}\s|\s*>|\s*(`{3,}|~{3,}))/.test(lines[i].text) && !ITEM.test(lines[i].text) && !(lines[i].text.includes("|") && mayBeRule(lines[i + 1]?.text)));
+      out.push(el("p", {}, ...pack(part)));
     }
   }
   return pack(out);
