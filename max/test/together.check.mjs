@@ -15,7 +15,7 @@ const folder = mkdtempSync(join(tmpdir(), "folio-together-"));
 const file = (name, data) => { const path = join(folder, name); writeFileSync(path, data); return path; };
 const mix = file("mixed.pdf", await mixed()), report12 = file("report-12.pdf", await report(12));
 // The last three are what PDF.js logs when a tab closes while its first pages are being drawn.
-const KNOWN = /Warning: (Indexing all PDF objects|Invalid|XRef)|willReadFrequently|GPU stall|GL Driver Message|AudioContext|offsetParent is not set|Unable to get page.*Transport destroyed|renderView: Error: pdfPage is not loaded/;
+const KNOWN = /Warning: (Indexing all PDF objects|Invalid|XRef)|willReadFrequently|GPU stall|GL Driver Message|AudioContext|offsetParent is not set|Unable to get page.*(Transport destroyed|The PDF was closed)|renderView: Error: pdfPage is not loaded/;
 let failed = 0;
 const say = (good, name, detail = "") => { if (!good) failed++; console.log(`${good ? "ok  " : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`); };
 const must = (value, message) => { if (!value) throw new Error(message); };
