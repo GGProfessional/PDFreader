@@ -15,7 +15,7 @@ A PDF can come from anyone, so Folio Max treats every PDF as untrusted. It has m
 
 ## What it does not protect
 
-- Notes, annotations, reading statistics and the searchable text of your PDFs are stored unencrypted in your Windows profile, with a list of the places of the PDFs you opened. Anyone who can use your Windows account can read them. The text of password-protected PDFs is not kept, but your notes and annotations on them are.
+- Notes, annotations, reading statistics, the searchable text of your PDFs and small pictures of them (their covers and the page you saw last) are stored unencrypted in your Windows profile, with a list of the places of the PDFs you opened. Anyone who can use your Windows account can read them. The text and the last page of password-protected PDFs are not kept, but your notes and annotations on them are.
 - Removing something with the redaction tool changes only the copy that you save. The original file stays as it was.
 - The installer is not signed, so Windows cannot confirm who made it. Download it only from this repository's releases. To check a download, compare `Get-FileHash Folio-Max-Setup-….exe` in PowerShell with `SHA256SUMS.txt`, or run `gh attestation verify Folio-Max-Setup-….exe --repo GGProfessional/PDFreader`.
 - The app does not update itself. New versions of Electron and PDF.js fix security problems, so install new releases when they appear.
