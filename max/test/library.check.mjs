@@ -196,7 +196,7 @@ async function hardUse() {
     await put(value);
     const ms = await eva(async () => { const t = performance.now(); await folio.runCommand("notes-preview"); return Math.round(performance.now() - t); });
     if (ms > 6000) slow.push([name, ms]);
-    if (option("--times", null)) console.log("    ", name, ms, "ms");
+    if (process.env.CI || option("--times", null)) console.log("    ", name, ms, "ms");
   }
   ok("a hostile note cannot stop the app", !slow.length, slow);
   await eva(() => folio.runCommand("notes-preview"));

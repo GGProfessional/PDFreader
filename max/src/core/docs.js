@@ -291,7 +291,7 @@ export async function closeTab(tab = app.tab) {
     await doc.destroy();
   } else tab.view.destroy();
 }
-export function reopenTab() { const last = closed.pop(); if (last) openFile(last.source, { page: last.page }); else toast("No closed tab to bring back."); }
+export function reopenTab() { const last = closed.pop(); return last ? openFile(last.source, { page: last.page }) : void toast("No closed tab to bring back."); }
 export const canReopen = () => closed.length > 0;
 
 /* ---- The search index is built in the background by several workers, and kept for the next time. */

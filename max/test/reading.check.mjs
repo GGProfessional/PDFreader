@@ -522,7 +522,7 @@ try {
     await fakeVoice();
     await run("reading-aloud");
     await until(() => document.querySelector(".rd-said-word"));
-    for (let i = 0; i < 14 && (await viewer("currentPageNumber")) === 61; i++) { await page.locator(".rd-bar button[title='Sentence forward']").click(); await page.waitForTimeout(60); }
+    for (let i = 0; i < 14 && (await viewer("currentPageNumber")) === 61; i++) { const before = await said(); await page.locator(".rd-bar button[title='Sentence forward']").click(); await until((n) => window.said.length > n, before); } // the next page takes a moment
     await until(() => folio.app.view.page === 62 && window.speaking);
     await run("next-tab");
     await page.waitForTimeout(80);
@@ -541,6 +541,7 @@ try {
     await page.evaluate(() => folio.showTab(folio.app.tabs.find((tab) => tab.doc.name === "odd.pdf")));
     // The sleep timer, with the waiting left out.
     await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 300000 ? 200 : ms, ...rest); window.realTimeout = real; });
+    await page.evaluate(() => document.getElementById("toasts").replaceChildren()); // a message can lie over the bar for a moment
     await page.locator(".rd-bar button[title='Go on']").click();
     await page.locator(".rd-bar button[title='Sleep timer']").click();
     await page.locator("#menu button", { hasText: "5 minutes" }).first().click();

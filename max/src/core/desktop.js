@@ -75,7 +75,9 @@ export async function start() {
     desktop.onOpenFile((info) => { if (ready) openFile(sourceOf(info)); else waiting.push(info); });
     if (!(await desktop.hasFiles())) await restoreSession();
     ready = true;
-    for (const info of waiting) await openFile(sourceOf(info));
+    // One after the other. The start does not wait for long: a locked file asks for its password first.
+    const opened = (async () => { for (const info of waiting) await openFile(sourceOf(info)); })();
+    if (waiting.length) await Promise.race([opened, new Promise((next) => setTimeout(next, 1500))]);
   } else await restoreSession();
   started = true;
   saveSession();

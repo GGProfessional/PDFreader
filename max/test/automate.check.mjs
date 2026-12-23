@@ -210,7 +210,8 @@ await check("macros: record, edit, shortcut, repeat, Ctrl+K", async () => {
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
   await page.keyboard.press("Alt+Shift+Q");
-  await page.waitForFunction(() => folio.app.doc.saved.marks.length === 3);
+  const three = await page.waitForFunction(() => folio.app.doc.saved.marks.length === 3).then(() => true, () => false);
+  must(three, await page.evaluate(() => JSON.stringify([folio.app.doc.saved.marks.map((mark) => mark.page), folio.app.view.page, document.getElementById("toasts").innerText, document.querySelector(".automate-bar")?.innerText, document.activeElement?.className])));
   const state = await page.evaluate(() => ({ marks: folio.app.doc.saved.marks.map((m) => m.page), scale: folio.app.view.viewer.currentScaleValue }));
   must(state.scale === "page-width" && new Set(state.marks).size === 3, JSON.stringify(state));
   await page.keyboard.press("Control+k");

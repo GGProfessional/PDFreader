@@ -441,8 +441,10 @@ async function tabs(b) {
   });
   await check("no workers are left over", async () => {
     await page.evaluate(async () => { while (folio.app.tabs.length > 2) await folio.closeTab(folio.app.tabs[2]); });
-    let now; for (let i = 0; i < 30; i++) { now = page.workers().length; if (now <= start + 2) break; await page.waitForTimeout(300); }
-    must(now <= start + 2, `${now} workers, ${start} at the start: ${page.workers().map((w) => w.url().split("/").at(-1)).join(", ")}`);
+    // Two for each open file, two that wait for the next one, and one of the study tools.
+    const most = 2 * await page.evaluate(() => folio.app.docs.size) + 3;
+    let now; for (let i = 0; i < 30; i++) { now = page.workers().length; if (now <= most) break; await page.waitForTimeout(300); }
+    must(now <= most, `${now} workers, ${start} at the start: ${page.workers().map((w) => w.url().split("/").at(-1)).join(", ")}`);
     return `${now}, ${start} at the start`;
   });
 }
