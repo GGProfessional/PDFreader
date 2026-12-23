@@ -47,7 +47,7 @@ export async function forgetFile(id) {
   await Promise.all(["files", "copies", "index"].map((space) => db.delete(space, id)));
 }
 
-on("session", (tabs) => prefs.set("session", tabs));
+on("session", (tabs) => { if (started) prefs.set("session", tabs); }); // not while the last session is still coming back
 for (const name of ["tabs-change", "page-change"]) on(name, () => { if (started) saveSession(); });
 let started = false;
 /** Opens the tabs of the last time. */
@@ -66,4 +66,5 @@ export async function start() {
     for (const info of waiting) await openFile(sourceOf(info));
   } else await restoreSession();
   started = true;
+  saveSession();
 }

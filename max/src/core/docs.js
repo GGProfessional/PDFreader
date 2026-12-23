@@ -7,25 +7,14 @@
 import { on, emit } from "./bus.js";
 import { clamp, debounce, el, idle, uid } from "./dom.js";
 import { History } from "./history.js";
+import { PDF_OPTIONS } from "./pdf-options.js";
 import { pdfjs } from "./pdfjs-global.js";
 import { db, onFlush, prefs } from "./store.js";
 import { rawText, TextIndex } from "./text-index.js";
 import { dialog, toast } from "./ui.js";
 import { View } from "./viewer.js";
 
-const BASE = new URL("/pdfjs/", location.href).href;
-const files = new Map();
-/** Fonts, character maps and image decoders come from the app itself and are read only if a PDF asks for them. */
-class LocalData {
-  async fetch({ kind, filename }) {
-    const folder = { cMapUrl: "cmaps", standardFontDataUrl: "standard_fonts", wasmUrl: "wasm", iccUrl: "iccs" }[kind]
-      ?? (/\.bcmap$/.test(filename) ? "cmaps" : /\.(pfb|ttf)$/.test(filename) ? "standard_fonts" : /\.icc$/.test(filename) ? "iccs" : "wasm");
-    const url = `${BASE}${folder}/${encodeURIComponent(filename)}`;
-    if (!files.has(url)) files.set(url, fetch(url).then(async (r) => { if (!r.ok) throw new Error(`Not found: ${filename}`); return new Uint8Array(await r.arrayBuffer()); }));
-    return (await files.get(url)).slice();
-  }
-}
-export const PDF_OPTIONS = { BinaryDataFactory: LocalData, cMapUrl: `${BASE}cmaps/`, standardFontDataUrl: `${BASE}standard_fonts/`, wasmUrl: `${BASE}wasm/`, iccUrl: `${BASE}iccs/`, useWorkerFetch: false, enableXfa: true, verbosity: 0 };
+export { PDF_OPTIONS };
 
 /* Workers are started before they are needed, so opening a file does not wait for them. */
 const startParser = () => new Worker("/pdfjs/pdf.worker.min.mjs", { type: "module", name: "pdf" });
@@ -223,29 +212,38 @@ export const canReopen = () => closed.length > 0;
 
 /* ---- The search index is built in the background by several workers, and kept for the next time. */
 const INDEX_VERSION = 1;
+/** Makes the pages ready for searching in small steps, so that the window stays quick. */
+async function prepareIndex(doc) {
+  for (let n = 1; n <= doc.pages && !doc.closed;) {
+    const until = performance.now() + 6;
+    while (n <= doc.pages && performance.now() < until) doc.index.prepare(n++);
+    await new Promise((next) => setTimeout(next));
+  }
+}
 async function buildIndex(doc) {
   const { index, pdf } = doc;
   const kept = await db.get("index", doc.id).catch(() => null);
   if (kept?.version === INDEX_VERSION && kept.pages.length === doc.pages) {
     kept.pages.forEach((raw, i) => index.set(i + 1, raw));
-    return emit("index-ready", { doc, cached: true });
+    emit("index-ready", { doc, cached: true });
+    return prepareIndex(doc);
   }
   const started = performance.now();
   const queue = Array.from({ length: doc.pages }, (_, i) => i + 1).filter((n) => !index.has(n));
-  const readAll = async (from) => {
-    while (queue.length && !doc.closed) {
-      const n = queue.shift();
-      const raw = await readPage(from, n);
-      if (doc.closed) return;
-      index.set(n, raw);
-      if (n % 25 === 0) emit("index-progress", { doc, done: index.done, total: doc.pages });
-    }
+  let told = started;
+  const add = (n, raw) => {
+    index.set(n, raw);
+    index.prepare(n);
+    if (performance.now() - told > 120) { told = performance.now(); emit("index-progress", { doc, done: index.done, total: doc.pages }); }
   };
-  const readers = [readAll(pdf)];
-  // Long documents are read by extra workers at the same time.
-  const helpers = doc.pages > 60 && doc.size < 120e6 ? clamp((navigator.hardwareConcurrency || 2) - 1, 1, 4) - 1 : 0;
-  for (let i = 0; i < helpers; i++) readers.push(helpIndex(doc, readAll, () => queue.length));
-  await Promise.all(readers);
+  // Long documents are read by workers of their own. Short and very large ones are read through the open document.
+  const spare = clamp(Math.floor((navigator.hardwareConcurrency || 2) / 2), 1, 4);
+  const workers = doc.pages > 40 && doc.size < 150e6 ? Math.min(spare, Math.ceil(doc.pages / 60), Math.max(1, Math.floor(300e6 / doc.size))) : 0;
+  await Promise.all(Array.from({ length: workers }, () => indexWorker(doc, queue, add)));
+  while (queue.length && !doc.closed) { // also what a worker had to leave
+    const n = queue.shift(), raw = await readPage(pdf, n);
+    if (!doc.closed) add(n, raw);
+  }
   if (doc.closed) return;
   doc.indexTime = performance.now() - started;
   emit("index-ready", { doc, cached: false });
@@ -258,16 +256,24 @@ async function readPage(pdf, n) {
     return rawText((await page.getTextContent({ disableNormalization: true })).items);
   } catch { return ""; }
 }
-async function helpIndex(doc, readAll, left) {
-  let task, worker;
+/** Starts one worker that takes pages from the queue until it is empty. If it fails, its pages go back to the queue. */
+async function indexWorker(doc, queue, add) {
+  const worker = new Worker("/index-worker.js", { type: "module", name: "index" });
+  let taken = [];
   try {
     const data = await doc.source.bytes();
-    if (left() < 20) return;
-    const port = startParser();
-    worker = { port, pdf: pdfjs.PDFWorker.create({ port }) };
-    task = pdfjs.getDocument({ ...PDF_OPTIONS, data, password: doc.password, worker: worker.pdf, disableWorkerRendering: true });
-    await readAll(await task.promise);
-  } catch (error) { console.warn("An index helper stopped:", error); } finally { await task?.destroy().catch(() => {}); worker?.pdf.destroy(); worker?.port.terminate(); }
+    await new Promise((done, fail) => {
+      worker.onerror = (event) => { event.preventDefault(); fail(new Error(event.message)); };
+      worker.onmessage = ({ data: { texts, failed } }) => {
+        if (failed) return fail(new Error(failed));
+        for (const [n, raw] of texts ?? []) if (!doc.closed) add(n, raw);
+        taken = queue.splice(0, 12);
+        if (!taken.length || doc.closed) return done();
+        worker.postMessage({ pages: taken });
+      };
+      worker.postMessage({ open: data, password: doc.password }, [data.buffer]);
+    });
+  } catch (error) { console.warn("An index worker stopped:", error); queue.push(...taken); } finally { worker.terminate(); }
 }
 /** The raw text of one page, read right away if the index has not come to it yet. */
 export async function pageText(doc, n) {

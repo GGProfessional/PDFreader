@@ -16,6 +16,9 @@ export const exportHook = (run, needed = () => true, order = 50) => { hooks.push
 export async function editPdf(bytes, password) {
   const lib = await pdfLib();
   const pdf = await lib.PDFDocument.load(bytes, { updateMetadata: false, ...(password !== undefined ? { password } : {}) });
+  // Leftovers of the old file structure. They would say that an unlocked copy is still encrypted.
+  const type = lib.PDFName.of("Type"), old = ["XRef", "ObjStm"].map((name) => lib.PDFName.of(name));
+  for (const [ref, object] of pdf.context.enumerateIndirectObjects()) if (object instanceof lib.PDFStream && old.includes(object.dict.get(type))) pdf.context.delete(ref);
   return { lib, pdf };
 }
 const formChanged = (doc) => doc.pdf.annotationStorage.size > 0;
@@ -27,6 +30,7 @@ export async function exportPdf(doc = app.doc) {
   if (!needed.length) return bytes;
   const { lib, pdf } = await editPdf(bytes, doc.password);
   for (const hook of needed) await hook.run({ pdf, lib, doc });
+  if (doc.password !== undefined) pdf.encrypt({ userPassword: doc.password, ownerPassword: doc.password }); // a copy of a locked file stays locked
   return pdf.save();
 }
 export async function saveCopy(doc = app.doc) { saveFile(await exportPdf(doc), doc.name, "application/pdf"); }

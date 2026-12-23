@@ -1,0 +1,44 @@
+.layer-markup-under { mix-blend-mode: var(--page-blend, multiply); }
+.layer-markup-under svg, .layer-markup svg, .layer-markup-live svg { display: block; overflow: hidden; }
+.markup-frame { fill: none; stroke: #1f6fff; }
+.markup-handle { fill: #fff; stroke: #1f6fff; }
+.view-box.markup-over, .view-box.markup-over .textLayer span { cursor: pointer; }
+.markup-dots { display: flex; align-items: center; gap: 1px; }
+.markup-dots .markup-dot { width: 27px; height: 30px; }
+.markup-dot i { width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent); }
+#pop .markup-now { display: block; width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent); }
+.markup-dots .markup-dot[aria-pressed=true] { background: none; }
+.markup-dot[aria-pressed=true] i { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--ink); }
+.markup-dots input[type=color] { width: 30px; height: 26px; margin-left: 4px; }
+.markup-edit { display: grid; gap: 6px; padding: 5px 6px; max-width: 330px; }
+.markup-comment { max-height: 130px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 4px 6px; }
+.markup-row { display: flex; align-items: center; gap: 6px; }
+.markup-slider { display: flex; align-items: center; gap: 7px; }
+.markup-slider input { width: 84px; }
+#markup-bar { position: absolute; left: 12px; right: 12px; bottom: 16px; width: max-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 7px 8px 7px 12px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 14px; background: var(--bar); border-radius: 12px; box-shadow: var(--float); }
+#markup-bar .button { min-height: 30px; padding: 4px 12px; }
+.markup-check { display: flex; align-items: center; gap: 6px; }
+.markup-write { position: absolute; z-index: 30; margin: 0; padding: 0; border: 0; border-radius: 0; min-height: 0; background: rgb(255 255 255 / .85); outline: 2px solid #1f6fff; outline-offset: 2px; resize: none; overflow: hidden; font-family: Helvetica, Arial, "Liberation Sans", sans-serif; }
+body.markup-fields .annotationLayer :is(input, select, textarea) { background-color: rgb(120 170 255 / .32) !important; outline: 1px solid rgb(40 100 230 / .6); }
+
+.panel-annotations { display: flex; flex-direction: column; gap: 8px; }
+.markup-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.markup-filter :is(input, .row) { grid-column: 1 / -1; }
+.markup-list { flex: 1; }
+.markup-list h3 { margin: 10px 7px 2px; color: var(--mute); }
+.markup-list .go { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 1px 8px; align-items: center; }
+.markup-list .go i { width: 13px; height: 13px; border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent); }
+.markup-list .go b { font-weight: 600; }
+.markup-list .go p { grid-column: 2; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.markup-list .go .said { color: var(--mute); }
+.markup-tags { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.markup-tags span { flex: none; padding: 0 7px; border-radius: 9px; background: var(--press); font-size: 12px; }
+
+.markup-pad { width: 100%; height: 190px; border: 1px solid var(--line); border-radius: 9px; background: #fff; touch-action: none; cursor: crosshair; }
+.markup-saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.markup-saved > div { position: relative; }
+.markup-saved .pick { width: 100%; height: 76px; padding: 8px; background: #fff; border: 1px solid var(--line); }
+.markup-saved .pick:hover { border-color: var(--accent); }
+.markup-saved img { width: 100%; height: 100%; object-fit: contain; }
+.markup-saved .icon { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; color: #1d1d1b; }
+.markup-typed { height: 90px; border: 1px solid var(--line); border-radius: 9px; background: #fff; object-fit: contain; width: 100%; }

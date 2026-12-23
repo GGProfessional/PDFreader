@@ -30,14 +30,18 @@ export default [${features.map((name, i) => `["${name}", f${i}]`).join(", ")}];`
 };
 
 const result = await build({
-  entryPoints: { main: join(root, "src/main.js") },
+  entryPoints: { main: join(root, "src/main.js"), "index-worker": join(root, "src/core/index-worker.js") },
   outdir: out, bundle: true, splitting: true, format: "esm", minify: true, target: "chrome140", metafile: true, charset: "utf8",
   chunkNames: "chunks/[name]-[hash]", assetNames: "assets/[name]", legalComments: "none", logLevel: "warning",
   loader: { ".woff2": "file", ".svg": "dataurl", ".gif": "dataurl", ".png": "dataurl" }, plugins: [featureList], external: ["node:*", "fs", "path", "crypto"],
 });
 
 const text = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
-writeFileSync(join(out, "index.html"), text(join(root, "src/index.html")));
+// The scripts of the start-up are named in the page, so that they load at the same time and not one after the other.
+const outputs = Object.fromEntries(Object.entries(result.metafile.outputs).map(([name, value]) => [slash(resolve(name)).slice(slash(out).length), value]));
+const early = new Set();
+(function follow(name) { for (const { path, kind } of outputs[name].imports) { const next = slash(resolve(path)).slice(slash(out).length); if (kind === "import-statement" && !early.has(next)) { early.add(next); follow(next); } } })("/main.js");
+writeFileSync(join(out, "index.html"), text(join(root, "src/index.html")).replace("</head>", () => `${[...early].map((name) => `<link rel="modulepreload" href="${name}">\n`).join("")}</head>`));
 
 const pdfjs = join(modules, "pdfjs-dist");
 mkdirSync(join(out, "pdfjs"));

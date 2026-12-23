@@ -92,9 +92,26 @@ function drawRibbon() {
     node.item = item;
     node.oncontextmenu = (e) => { e.preventDefault(); openMenu(node, [[pins().includes(item.id) ? "Unpin" : "Pin to the Pinned group", () => togglePin(item.id)], ["Change the shortcut", () => openShortcuts(item.title)]]); };
     return node;
-  }), el("button", { className: "tool", title: "Every command (Ctrl+K)", onclick: () => openPalette() }, icon("command"), el("span", { textContent: "All commands" })));
+  }));
   drawState();
+  fitRibbon();
 }
+/* Tools that do not fit in the window go into a menu at the end. */
+const moreTools = el("button", { id: "ribbon-more", className: "tool", "aria-haspopup": "menu", onclick: () => openMenu(moreTools, [...$("ribbon").children].filter((node) => node.hidden && node.item).map((node) => [`${node.item.title}`, () => (isAvailable(node.item) ? runCommand(node.item, moreTools) : toast("Open a PDF first.")), keysOf(node.item)[0] ?? "", isChecked(node.item)])) }, icon("more"), el("span"));
+function fitRibbon() {
+  const box = $("ribbon"), nodes = [...box.children].filter((node) => node.item);
+  for (const node of nodes) node.hidden = false;
+  moreTools.remove();
+  const room = box.clientWidth;
+  if (!room || box.scrollWidth <= room + 1) return;
+  const ends = nodes.map((node) => node.offsetLeft + node.offsetWidth - box.offsetLeft);
+  const fits = Math.max(1, ends.filter((end) => end <= room - 112).length);
+  nodes.forEach((node, i) => { node.hidden = i >= fits; });
+  moreTools.querySelector("span").textContent = `${nodes.length - fits} more`;
+  box.append(moreTools);
+}
+new ResizeObserver(debounce(fitRibbon, 30)).observe($("ribbon"));
+document.fonts?.ready.then(fitRibbon);
 function drawState() {
   for (const node of $("ribbon").children) {
     if (!node.item) continue;
@@ -105,7 +122,6 @@ function drawState() {
   $("undo").disabled = !app.doc?.history.canUndo;
   $("redo").disabled = !app.doc?.history.canRedo;
 }
-$("ribbon").addEventListener("wheel", (e) => { if (!e.ctrlKey && $("ribbon").scrollWidth > $("ribbon").clientWidth) $("ribbon").scrollLeft += e.deltaY + e.deltaX; }, { passive: true });
 export const showRibbon = (id) => { group = id; drawRibbon(); };
 let drawing = false;
 on("commands-change", () => { if (drawing) return; drawing = true; queueMicrotask(() => { drawing = false; drawRibbon(); }); });

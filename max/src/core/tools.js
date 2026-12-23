@@ -47,4 +47,5 @@ for (const name of ["pointerup", "pointercancel"]) views.addEventListener(name, 
   e.stopPropagation();
   active?.up?.(view.pointOn(page, e.clientX, e.clientY), e);
 }, true);
+views.addEventListener("mousedown", (e) => { if (drag) e.preventDefault(); }, true); // otherwise dragging a tool also selects text
 views.addEventListener("click", (e) => { if (active && !active.passClicks) { e.preventDefault(); e.stopPropagation(); } }, true);

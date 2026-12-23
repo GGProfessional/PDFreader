@@ -1,0 +1,137 @@
+name: Build Folio Max
+
+on:
+  push:
+    branches: [main]
+    tags: ["max-v*"]
+    paths: ["max/**", ".github/workflows/build-max.yml"] # GitHub does not use this filter for tags
+  pull_request:
+    paths: ["max/**", ".github/workflows/build-max.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: max
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download Electron (checked against its published checksums)
+        run: node node_modules/electron/install.js
+      - name: Check the dependencies for known problems
+        run: npm audit --audit-level=high
+      - name: Test the app
+        run: npm test
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download Electron (checked against its published checksums)
+        run: node node_modules/electron/install.js
+      - name: Build the installer
+        run: npm run dist
+      - name: Install it and open a PDF
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/Folio-Max-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Folio Max.exe" | Select-Object -First 1
+          if (-not $exe) { throw 'Folio Max.exe was not installed' }
+          Get-Process "Folio Max" -ErrorAction SilentlyContinue | Stop-Process -Force
+          node test/smoke.mjs $exe.FullName release/smoke.png
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Write the checksum
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/Folio-Max-Setup-*.exe
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Out-File release/SHA256SUMS.txt -Encoding ascii
+          Get-Content release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folio-max-installer
+          path: |
+            max/release/Folio-Max-Setup-*.exe
+            max/release/SHA256SUMS.txt
+            max/release/smoke.png
+          if-no-files-found: error
+
+  features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download the test browser
+        run: npx playwright install chromium --with-deps
+      - name: Build
+        run: npm run build
+      - name: Check every feature in a browser
+        run: |
+          failed=0
+          for check in test/*.check.mjs; do
+            echo "::group::$check"
+            timeout 300 node "$check" || { failed=1; echo "::error::$check failed"; }
+            echo "::endgroup::"
+          done
+          exit $failed
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/max-v')
+    needs: [test, features, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: folio-max-installer
+      - name: Check the installer
+        run: sha256sum --check SHA256SUMS.txt
+      - name: Record where the installer was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Folio-Max-Setup-*.exe
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" Folio-Max-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" Folio-Max-Setup-*.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Folio Max ${TAG#max-v}" --generate-notes --latest=false
+          fi

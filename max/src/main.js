@@ -14,4 +14,4 @@ for (const [name, feature] of features) { try { feature.setup?.(api); } catch (e
 if (!features.some(([name]) => name === "library")) api.$("home-screen").append(api.el("button", { className: "open-big", onclick: () => api.runCommand("open") }, api.el("strong", { textContent: "Open a PDF" }), api.el("span", { textContent: "Drop files anywhere, or click to choose them" })));
 redraw();
 start().finally(() => { document.documentElement.dataset.ready = "true"; api.emit("ready"); performance.mark("ready"); });
-if (new URLSearchParams(location.search).has("debug") || !window.folioDesktop) window.folio = api; // for tests in a browser
+if (!window.folioDesktop) window.folio = api; // for tests in a browser; never in the app
