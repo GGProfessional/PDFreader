@@ -193,7 +193,8 @@ async function hardUse() {
   const slow = [];
   for (const [name, value] of Object.entries(hostile)) {
     await eva(() => (document.querySelector(".library-page").hidden ? null : folio.runCommand("notes-preview")));
-    await put(value);
+    const writing = Math.round(await put(value));
+    if (process.env.CI) console.log("    ", name, "written in", writing, "ms");
     const ms = await eva(async () => { const t = performance.now(); await folio.runCommand("notes-preview"); return Math.round(performance.now() - t); });
     if (ms > 6000) slow.push([name, ms]);
     if (process.env.CI || option("--times", null)) console.log("    ", name, ms, "ms");

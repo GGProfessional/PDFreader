@@ -208,7 +208,7 @@ await check("macros: record, edit, shortcut, repeat, Ctrl+K", async () => {
   await dialog.getByLabel("How many times").fill("3");
   await shot("macro-edit");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  await page.waitForFunction(() => !document.querySelector("dialog") && folio.commands().some((item) => item.id.startsWith("automate-macro-"))); // closed, and then saved
   await page.keyboard.press("Alt+Shift+Q");
   const three = await page.waitForFunction(() => folio.app.doc.saved.marks.length === 3).then(() => true, () => false);
   must(three, await page.evaluate(() => JSON.stringify([folio.app.doc.saved.marks.map((mark) => mark.page), folio.app.view.page, document.getElementById("toasts").innerText, document.querySelector(".automate-bar")?.innerText, document.activeElement?.className])));
