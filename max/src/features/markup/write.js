@@ -4,7 +4,7 @@
  * Stamps, pictures, signatures and covers become part of the page itself.
  */
 import { toast } from "../../core/api.js";
-import { bounds, map, safeColor, safeImage, upright } from "./model.js";
+import { bounds, map, safeColor, safeImage, turnOf, upright } from "./model.js";
 import { arrowHead, curves, FONT, labelRect, LINE, pressed, squiggle, stampLayout, textLine, ticks, widthAt, wrapText } from "./paint.js";
 
 const n = (value) => (Number.isFinite(value) ? String(Math.round(value * 1000) / 1000) : "0").replace(/e.*/, "");
@@ -119,7 +119,7 @@ export async function writeAnnotations({ pdf, lib, doc }) {
     const page = pdf.getPage(number - 1), turn = page.getRotation().angle;
     for (const a of items) {
       if (a.type === "redact") { skipped++; continue; }
-      const made = await picture(a, turn).catch((error) => { console.warn("An annotation could not be written:", error); return null; });
+      const made = await picture(a, turnOf(a, turn)).catch((error) => { console.warn("An annotation could not be written:", error); return null; });
       if (!made) continue;
       const comment = [a.comment, (a.tags ?? []).map((tag) => `#${tag}`).join(" ")].filter(Boolean).join("\n");
       if (!KINDS[a.type]) {

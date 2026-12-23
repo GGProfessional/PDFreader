@@ -1,17 +1,18 @@
 /* Presenting: one page fills the screen. The pages around it are drawn before they are needed, so changing pages does not wait. */
-import { app, clamp, el, iconButton, overlay, renderPage } from "../../core/api.js";
+import { app, clamp, el, iconButton, on, overlay, renderPage } from "../../core/api.js";
 
 const HELP = [["→ Space", "Next page"], ["←", "Previous page"], ["L", "Laser pointer"], ["S", "Spotlight"], ["P", "Draw"], ["C", "Clear the drawing"], ["B / W", "Black or white screen"], ["G", "All pages"], ["N", "Next page preview"], ["T", "Start the time again"], ["F", "Full screen"], ["1-9, Enter", "Go to a page"], ["Esc", "Leave"]];
 
 export function open() {
   const { doc, view } = app, { rotation = 0 } = { rotation: view.viewer.pagesRotation };
-  let page = view.page, mode = "", digits = "", started = Date.now(), closed = false, hideTimer;
+  let page = view.page, stroke = null, mode = "", digits = "", started = Date.now(), closed = false, hideTimer;
   const cache = new Map(), ink = new Map();
   const slide = el("div", { className: "rd-slide" }), draw = el("canvas", { className: "rd-slide-ink" });
   const laser = el("div", { className: "rd-laser", hidden: true }), spot = el("div", { className: "rd-spot", hidden: true }), blank = el("div", { className: "rd-blank", hidden: true });
   const count = el("output"), time = el("output", { title: "Time" }), grid = el("div", { className: "rd-slides", hidden: true }), next = el("div", { className: "rd-next", hidden: true });
   const layer = overlay({ title: "Presentation", className: "rd-present", bare: true, onKey, onClose() {
     closed = true;
+    leave();
     clearInterval(clock);
     clearTimeout(hideTimer);
     document.removeEventListener("fullscreenchange", onFull);
@@ -20,6 +21,7 @@ export function open() {
     if (!view.closed) view.goTo(page);
   } });
   const close = () => layer.close();
+  const leave = on("tab-change", close); // a file that was opened from outside
   const tool = (name, icon, label) => iconButton(icon, label, () => setMode(name), { dataset: { mode: name } });
   const bar = el("div", { className: "rd-bar", role: "toolbar", "aria-label": "Presentation" }, iconButton("left", "Previous page (←)", () => go(page - 1)), count, iconButton("right", "Next page (→)", () => go(page + 1)),
     tool("laser", "rd-laser", "Laser pointer (L)"), tool("spot", "rd-spot", "Spotlight (S)"), tool("pen", "pen", "Draw (P)"), iconButton("trash", "Clear the drawing (C)", clear), iconButton("pages", "All pages (G)", overview), iconButton("rd-present", "Next page preview (N)", preview), time, iconButton("keyboard", "Keys (?)", help), iconButton("close", "Leave (Esc)", close));
@@ -30,33 +32,33 @@ export function open() {
   function showTime() { const s = Math.floor((Date.now() - started) / 1000); time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
   function picture(n) {
     if (n < 1 || n > doc.pages) return null;
-    if (!cache.has(n)) cache.set(n, (async () => {
+    if (!cache.has(n)) { cache.set(n, (async () => {
       const paper = await doc.pdf.getPage(n), size = paper.getViewport({ scale: 1, rotation: (paper.rotate + rotation) % 360 });
       const k = Math.min(innerWidth / size.width, innerHeight / size.height);
       const canvas = await renderPage(doc, n, { scale: k * Math.min(devicePixelRatio || 1, 2), rotation });
       canvas.style.cssText = `width:${Math.round(size.width * k)}px;height:${Math.round(size.height * k)}px`;
       return canvas;
-    })());
+    })()); cache.get(n).catch(() => {}); } // the PDF may close while a page is being drawn
     return cache.get(n);
   }
   async function show() {
     const wanted = page;
     count.textContent = `${page} / ${doc.pages}`;
-    const canvas = await picture(page);
+    const canvas = await picture(page).catch(() => null);
     if (closed || wanted !== page) return;
+    if (!canvas) { cache.delete(page); slide.replaceChildren(el("p", { textContent: "This page could not be drawn." })); return; }
     slide.replaceChildren(canvas, draw);
     const box = canvas.getBoundingClientRect();
     Object.assign(draw, { width: box.width, height: box.height });
     Object.assign(draw.style, { width: `${box.width}px`, height: `${box.height}px` });
     redraw();
-    for (const n of [page + 1, page - 1, page + 2]) await picture(n);
-    for (const n of cache.keys()) if (Math.abs(n - page) > 4) cache.delete(n);
     if (!next.hidden) fillNext();
+    for (const n of [page + 1, page - 1, page + 2]) { await picture(n)?.catch(() => cache.delete(n)); if (closed || wanted !== page) return; }
+    for (const n of cache.keys()) if (Math.abs(n - page) > 4) cache.delete(n);
   }
-  function go(n) { blank.hidden = true; page = clamp(n, 1, doc.pages); show(); }
+  function go(n) { blank.hidden = grid.hidden = true; stroke = null; page = clamp(n, 1, doc.pages); show(); }
 
   /* Drawing: kept per page while the presentation runs, in parts of the page size. */
-  let stroke = null;
   const redraw = () => {
     const c = draw.getContext("2d");
     c.clearRect(0, 0, draw.width, draw.height);
@@ -119,9 +121,10 @@ export function open() {
     if (/^\d$/.test(e.key)) { digits += e.key; count.textContent = `Go to ${digits}`; return; }
     if (e.key === "Enter" && digits) { e.preventDefault(); const n = Number(digits); digits = ""; return go(n || page); }
     if (digits) { digits = ""; count.textContent = `${page} / ${doc.pages}`; }
-    if (!grid.hidden && /^(Enter| |Tab|Arrow)/.test(e.key)) {
-      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 5, ArrowUp: -5 }[e.key], i = [...grid.children].indexOf(document.activeElement);
-      if (step) { e.preventDefault(); grid.children[clamp(i + step, 0, doc.pages - 1)].focus(); }
+    if (!grid.hidden && /^(Enter| |Tab|Arrow|Page|Home|End)/.test(e.key)) {
+      const i = [...grid.children].indexOf(document.activeElement), from = i < 0 ? page - 1 : i;
+      const to = { ArrowRight: from + 1, ArrowLeft: from - 1, ArrowDown: from + 5, ArrowUp: from - 5, PageDown: from + 15, PageUp: from - 15, Home: 0, End: doc.pages - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); grid.children[clamp(to, 0, doc.pages - 1)].focus(); }
       return;
     }
     if ((e.key === "Enter" || e.key === " ") && bar.contains(e.target)) return;
@@ -133,7 +136,9 @@ export function open() {
   }
   let staying = false; // leaving full screen with F must not end the presentation
   const leaveFull = () => { staying = true; document.exitFullscreen(); };
-  const enterFull = () => document.documentElement.requestFullscreen?.().catch(() => {});
+  const enterFull = () => document.documentElement.requestFullscreen?.().then(() => { if (closed && document.fullscreenElement) document.exitFullscreen(); }).catch(() => {});
+  // After a click on a button the keys turn pages again, instead of pressing that button once more.
+  bar.addEventListener("click", (e) => { if (e.detail && grid.hidden && !closed) layer.root.focus({ preventScroll: true }); });
   let was = false;
   function onFull() { if (was && !document.fullscreenElement && !staying) close(); staying = false; was = !!document.fullscreenElement; }
   let resizeTimer;

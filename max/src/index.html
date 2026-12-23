@@ -6,18 +6,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M6 2h14l6 6v22H6z%27 fill=%27%23ffe45c%27/%3E%3Cpath d=%27M10 15h12v5H10z%27 fill=%27%23141414%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/main.css">
+<script type="module" async src="/warm.js"></script>
 <script type="module" src="/main.js"></script>
 </head>
 <body data-state="home">
 <div id="app">
-  <header id="tabstrip"><button id="home" class="icon" title="Library" aria-label="Library"></button><div id="tabs" role="tablist" aria-label="Open documents"></div><button id="tab-add" class="icon" title="Open a file (Ctrl+O)" aria-label="Open a file"></button><button id="palette-open" title="Find any command (Ctrl+K)"><span>Find any command</span><kbd>Ctrl K</kbd></button></header>
-  <header id="toolbar" aria-label="Tools"><nav id="ribbon-tabs" role="tablist" aria-label="Tool groups"></nav><div id="reader-controls"></div><div id="ribbon" role="toolbar" aria-label="Tools"></div></header>
+  <header id="tabstrip"><button id="home" class="icon" title="Library" aria-label="Library"></button><div id="tabs" role="tablist" aria-label="Open files"></div><button id="tab-add" class="icon" title="Open a file (Ctrl+O)" aria-label="Open a file"></button><button id="palette-open" title="Find any command (Ctrl+K)"><span>Find any command</span><kbd>Ctrl K</kbd></button></header>
+  <div id="toolbar"><nav id="ribbon-tabs" role="tablist" aria-label="Tool groups"></nav><div id="reader-controls"></div><div id="ribbon" role="toolbar" aria-label="Tools"></div></div>
   <div id="work">
     <nav id="rail" aria-label="Panels"></nav>
-    <aside id="dock-left" class="dock" hidden aria-label="Side panel"></aside>
+    <aside id="dock-left" class="dock" hidden aria-label="Left panel"></aside>
     <main id="stage"><div id="views"></div><div id="float"></div></main>
     <section id="home-screen" aria-label="Library"></section>
-    <aside id="dock-right" class="dock" hidden aria-label="Side panel"></aside>
+    <aside id="dock-right" class="dock" hidden aria-label="Right panel"></aside>
   </div>
   <footer id="status"><div id="status-left"></div><div id="status-right"></div></footer>
 </div>

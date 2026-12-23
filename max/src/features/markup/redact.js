@@ -1,10 +1,13 @@
 /* Permanent removal: pages with marked areas are replaced by pictures in a new PDF, so the text under the marks is not in the file any more. */
-import { app, dialog, editPdf, el, exportPdf, formBox, found, loadPdf, openBytes, pdfjs, plural, renderPage, saveFile, toast, working } from "../../core/api.js";
+import { app, dialog, editPdf, el, exportPdf, fold, formBox, found, loadPdf, openBytes, pdfjs, plural, renderPage, saveFile, toast, working } from "../../core/api.js";
+import { countOutside, finder, lettersOf, readInside, squash } from "./letters.js";
 import { add, make, TYPES } from "./model.js";
+import { scrub } from "./scrub.js";
 import { newIdentity, writing } from "./write.js";
 
 /** Where matches are on their pages, also on pages that are not on screen. hits: from doc.index.search. Returns [{ page, text, rects }]. */
-async function placesOf(doc, hits, step, signal) {
+async function placesOf(doc, hits, step, signal, exact) {
+  // exact: looks up the real place of every letter, which takes a little longer.
   const out = [], byPage = Map.groupBy(hits, (hit) => hit.page);
   let done = 0;
   for (const [n, list] of byPage) {
@@ -21,7 +24,7 @@ async function placesOf(doc, hits, step, signal) {
       const pieces = [];
       let at = 0, k = 0;
       for (const item of content.items) { if (item.str === undefined) continue; pieces.push({ from: at, to: at + item.str.length, div: layer.textDivs[k++] }); at += item.str.length + (item.hasEOL ? 1 : 0); }
-      const origin = box.getBoundingClientRect(), raw = doc.index.pages[n - 1];
+      const origin = box.getBoundingClientRect(), raw = doc.index.pages[n - 1], find = exact ? finder(await lettersOf(page)) : null;
       for (const { start, end } of list) {
         const rects = [];
         for (const piece of pieces) {
@@ -36,9 +39,24 @@ async function placesOf(doc, hits, step, signal) {
             rects.push([Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])].map((v) => Math.round(v * 100) / 100));
           }
         }
-        if (rects.length) out.push({ page: n, text: raw.slice(start, end).replace(/\s+/g, " "), rects });
+        const text = raw.slice(start, end).replace(/\s+/g, " ");
+        if (rects.length) out.push({ page: n, text, rects: find?.(text, rects)?.map((rect) => rect.map((v) => Math.round(v * 100) / 100)) ?? rects });
       }
     } finally { box.remove(); }
+  }
+  return out;
+}
+/** The same for form entries and comments, which are not part of the text of a page. */
+async function notesWith(doc, { text, matchCase, wholeWord }, step, signal) {
+  const wanted = fold(text, false, matchCase).trim(), out = [], edge = /[\p{L}\p{N}_]/u;
+  const says = (value) => { const all = fold(value, false, matchCase); for (let at = all.indexOf(wanted); at >= 0; at = all.indexOf(wanted, at + 1)) if (!wholeWord || !(edge.test(all[at - 1] ?? "") || edge.test(all[at + wanted.length] ?? ""))) return true; return false; };
+  for (let n = 1; n <= doc.pages; n++) {
+    signal?.throwIfAborted();
+    if (n % 20 === 1) step?.(n / doc.pages, "Form fields and comments");
+    for (const note of await (await doc.pdf.getPage(n)).getAnnotations().catch(() => [])) {
+      const typed = doc.pdf.annotationStorage.getRawValue(note.id)?.value;
+      if (note.rect && [typed ?? note.fieldValue, note.contentsObj?.str].flat().some((value) => typeof value === "string" && says(value))) out.push({ page: n, text, rects: [note.rect.map((v) => Math.round(v * 100) / 100)] });
+    }
   }
   return out;
 }
@@ -46,8 +64,9 @@ async function markWord(doc, type, title, submit) {
   const v = await formBox({ title, submit, fields: [{ name: "text", label: "Word or phrase", value: found.query || "" }, { name: "matchCase", label: "Match case", type: "checkbox" }, { name: "wholeWord", label: "Whole words only", type: "checkbox" }], check: (now) => (now.text.trim() ? null : "Enter what to look for.") });
   if (!v) return;
   const places = await working("Looking for matches…", async (step, signal) => {
-    if (!doc.index.complete) { step(null, "Reading the document"); await doc.index.ready; }
-    return placesOf(doc, doc.index.search(v.text, { matchCase: v.matchCase, wholeWord: v.wholeWord, limit: 5000 }), step, signal);
+    if (!doc.index.complete) { step(null, "Reading the file"); await doc.index.ready; }
+    const words = await placesOf(doc, doc.index.search(v.text, { matchCase: v.matchCase, wholeWord: v.wholeWord, limit: 5000 }), step, signal, type === "redact");
+    return type === "redact" ? [...words, ...(await notesWith(doc, v, step, signal))] : words;
   });
   if (!places) return;
   if (!places.length) return toast(`“${v.text}” was not found.`);
@@ -61,9 +80,35 @@ export async function markMatches(doc) {
 }
 
 const DPI = 200;
-/** Makes the new file. Resolves with its bytes. Throws if text is left on a page that should have none. */
+const marksOf = (doc) => doc.saved.annotations.filter((a) => a.type === "redact" && a.page >= 1 && a.page <= doc.pages);
+/** What is below the marks of a page: the boxes to blacken, and the words that must not stay anywhere else in the file. */
+async function below(page, items) {
+  const letters = await lettersOf(page), find = finder(letters), boxes = [], words = [], passages = [];
+  for (const a of items) {
+    const rects = a.rects ?? [a.rect], real = a.rects && a.text ? find(a.text, rects) : null;
+    boxes.push(...rects, ...(real ?? []));
+    const read = rects.flatMap((rect) => readInside(letters, rect));
+    if (a.text?.trim()) words.push(a.text.trim());
+    if (!a.rects) words.push(...(read.length > 1 ? read.filter((text) => squash(text).length > 5) : read), ...(read.length > 1 ? [read.join(" ")] : []));
+    else if (rects.length > 1) words.push(...read.filter((text) => squash(text).length > 15));
+    passages.push(a.text?.trim() || read.join(" "));
+  }
+  // Form entries and comments whose box is below a mark, also when the file has no picture of them
+  for (const note of await page.getAnnotations().catch(() => [])) {
+    if (!note.rect || !boxes.some(([x1, y1, x2, y2]) => note.rect[0] < x2 && note.rect[2] > x1 && note.rect[1] < y2 && note.rect[3] > y1)) continue;
+    words.push(...[note.fieldValue, note.contentsObj?.str].flat().filter((text) => typeof text === "string" && !["Off", "Yes", "On"].includes(text)));
+  }
+  return { letters, boxes, words, passages };
+}
+/** Names and numbers in the removed text. Each of them has to go from the hidden places also when it stands there alone. */
+function telling(doc, texts) {
+  const all = new Set(texts.flatMap((text) => text.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’._@/-]*[\p{L}\p{M}\p{N}]/gu) ?? []));
+  // A word that the document also writes in small letters (“The”, “With”) says nothing.
+  return [...all].filter((word) => /\d{3}|\d.*\d.*\d|@/.test(word) || (word.length > 3 && /\p{Lu}/u.test(word) && !doc.index.search(word.toLowerCase(), { matchCase: true, wholeWord: true, limit: 1 }).length));
+}
+/** Makes the new file. Resolves with { bytes, words }. Throws if text is left on a page that should have none, or in a hidden place. */
 export async function redact(doc, step = () => {}, signal) {
-  const marks = doc.saved.annotations.filter((a) => a.type === "redact"), pages = Map.groupBy(marks, (a) => a.page);
+  const marks = marksOf(doc), words = [], passages = [], read = [], pages = Map.groupBy(marks, (a) => a.page);
   step(0, "Adding your annotations");
   // The other annotations go into the copy first, but not onto it twice: `redact` marks are left out by the export.
   writing.warn = false;
@@ -85,7 +130,9 @@ export async function redact(doc, step = () => {}, signal) {
       const canvas = await renderPage({ pdf: picture }, n, { scale: scale / source.userUnit, rotation: (360 - source.rotate) % 360, intent: "print" }), g = canvas.getContext("2d");
       const viewport = source.getViewport({ scale: scale / source.userUnit, rotation: 0 });
       g.fillStyle = "#000";
-      for (const a of items) for (const [l, b, r, t] of a.rects ?? [a.rect]) { const p = viewport.convertToViewportPoint(l, t), q = viewport.convertToViewportPoint(r, b); g.fillRect(Math.floor(p[0]) - 1, Math.floor(p[1]) - 1, Math.ceil(q[0] - p[0]) + 2, Math.ceil(q[1] - p[1]) + 2); }
+      const { boxes, ...found } = await below(source, items);
+      read.push([found.letters, boxes]); words.push(...found.words); passages.push(...found.passages);
+      for (const [l, b, r, t] of boxes) { const p = viewport.convertToViewportPoint(l, t), q = viewport.convertToViewportPoint(r, b); g.fillRect(Math.floor(p[0]) - 1, Math.floor(p[1]) - 1, Math.ceil(q[0] - p[0]) + 2, Math.ceil(q[1] - p[1]) + 2); }
       const blob = await new Promise((ready) => canvas.toBlob(ready, "image/jpeg", 0.9)), image = await pdf.embedJpg(await blob.arrayBuffer());
       await image.embed();
       canvas.width = canvas.height = 0;
@@ -121,19 +168,20 @@ export async function redact(doc, step = () => {}, signal) {
       if (key === "Names") { const names = pdf.catalog.lookup(name("Names")); if (names instanceof PDFDict) for (const other of [...names.keys()]) if (other.toString() !== "/Dests") names.delete(other); } else pdf.catalog.delete(name(key));
     }
     for (const page of all) for (const key of ["Metadata", "PieceInfo", "StructParents", "Thumb", "AA", "B", "AF"]) page.node.delete(name(key));
-    const gone = marks.map((a) => a.text?.toLowerCase().trim()).filter((text) => text?.length > 2), titles = [], collect = (list) => list?.forEach((item) => { titles.push(item.title.toLowerCase()); collect(item.items); });
-    collect(await picture.getOutline().catch(() => null));
-    if (titles.some((title) => gone.some((text) => title.includes(text)))) pdf.catalog.delete(name("Outlines"));
     delete context.trailerInfo.Info;
     newIdentity(pdf, lib);
     await pdf.flush();
+    sweep(context, lib);
+    const names = telling(doc, passages), phrases = (list) => [...new Set(list.map(squash).filter((text) => text.length > 2))];
+    if (words.length) { step(null, "Cleaning bookmarks, comments and links"); scrub(pdf, lib, phrases(words), phrases(passages), names); } else scrub(pdf, lib, []);
     sweep(context, lib);
     const bytes = await pdf.save({ addDefaultPage: false, updateFieldAppearances: false });
 
     step(0.97, "Checking the result");
     const result = await loadPdf(bytes.slice());
     try { for (const n of pages.keys()) { const { items } = await (await result.getPage(n)).getTextContent(); if (items.some((item) => item.str?.trim())) throw new Error(`Text is left on page ${n}`); } } finally { result.destroy(); }
-    return bytes;
+    const gone = [...new Set([...words, ...names])].filter((word) => squash(word).length > 2);
+    return { bytes, words: gone, left: read.reduce((sum, [letters, boxes]) => sum + countOutside(letters, boxes, gone), 0) }; // left: what can still be read in the pictures
   } finally { picture.destroy(); }
 }
 /** Deletes every object that nothing points to any more. Without this the removed text would still be in the file. */
@@ -146,21 +194,27 @@ function sweep(context, { PDFRef, PDFDict, PDFArray, PDFStream }) {
   for (const [ref] of context.enumerateIndirectObjects()) if (!seen.has(ref)) context.delete(ref);
 }
 export async function applyRedactions(doc) {
-  const marks = doc.saved.annotations.filter((a) => a.type === "redact");
+  const marks = marksOf(doc);
   if (!marks.length) return toast("Mark something first: choose Redact, then “Mark areas to remove”.");
   const pages = [...new Set(marks.map((a) => a.page))].sort((a, b) => a - b);
   const go = await dialog({ title: "Remove for good?", body: [
     el("p", { textContent: `This makes a new PDF without ${plural(marks.length, "marked area")} on ${pages.length > 12 ? plural(pages.length, "page") : `page${pages.length > 1 ? "s" : ""} ${pages.join(", ")}`}. Those pages become pictures with black boxes, so nothing below the boxes is left in the file, and their text cannot be selected or searched any more.` }),
-    el("p", { textContent: "Attachments and hidden information about the file are removed too. Your original file stays as it is." }),
+    el("p", { textContent: "Attachments and hidden information about the file are removed too, and the same words are taken out of bookmarks, comments, form entries and links. Your original file stays as it is." }),
     doc.password !== undefined && el("p", { textContent: "This file is locked with a password. The new PDF is not." }),
   ].filter(Boolean), actions: [["Cancel"], ["Make the new PDF", true, { primary: true }]] });
   if (!go) return;
-  let bytes;
-  try { bytes = await working("Removing…", (step, signal) => redact(doc, step, signal)); } catch (error) { console.error(error); return toast("The new PDF could not be made safely, so nothing was saved."); }
-  if (!bytes) return;
-  const name = `${doc.baseName} (redacted).pdf`, words = [...new Set(marks.map((a) => a.text?.trim()).filter((text) => text?.length > 2))];
-  await openBytes(bytes, name);
-  const left = app.doc !== doc ? await (async () => { const { index } = app.doc; if (!index.complete) await index.ready; return words.reduce((sum, word) => sum + index.search(word).length, 0); })() : 0;
-  if (left) toast(`Done. The same words are still in ${plural(left, "other place")} that you did not mark.`, { action: ["Save", () => saveFile(bytes, name, "application/pdf")], ms: 12000 });
+  let made;
+  try { made = await working("Removing…", (step, signal) => redact(doc, step, signal)); } catch (error) { console.error(error); return toast("The new PDF could not be made safely, so nothing was saved."); }
+  if (!made) return;
+  const { bytes, words } = made, secret = squash(doc.baseName);
+  const name = `${words.some((word) => secret.includes(squash(word))) ? "Document" : doc.baseName} (redacted).pdf`; // the name of the file can say it too
+  await openBytes(bytes, name, { secret: doc.locked });
+  const left = app.doc !== doc ? await (async () => {
+    const { index } = app.doc, places = [];
+    if (!index.complete) await index.ready;
+    for (const word of words.slice(0, 300)) for (const hit of index.search(word, { limit: 2000 })) if (!places.some((other) => other.page === hit.page && other.start < hit.end && other.end > hit.start)) places.push(hit);
+    return places.length + made.left;
+  })() : made.left;
+  if (left) toast(`Done. The same words or names are still in ${plural(left, "other place")} that you did not mark.`, { action: ["Save", () => saveFile(bytes, name, "application/pdf")], ms: 12000 });
   else toast("Done. This is the new PDF. Save it to keep it.", { action: ["Save", () => saveFile(bytes, name, "application/pdf")], ms: 12000 });
 }

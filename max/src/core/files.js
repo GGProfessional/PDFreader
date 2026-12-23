@@ -2,7 +2,8 @@
 import { el } from "./dom.js";
 import { toast } from "./ui.js";
 
-const clean = (name) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 180) || "Untitled";
+/** A name that is safe for a file. Marks that turn the direction of text go, because they can hide the real ending ("fdp.exe" shown as "exe.pdf"). */
+const clean = (name) => String(name).slice(0, 2000).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]+/g, " ").trim().replace(/^\.+|[. ]+$/g, "").replace(/^(.{140}).*?(.{0,40})$/s, "$1$2") || "Untitled";
 /** Saves data as a file. The desktop app asks where. data: Blob, bytes or text. */
 export function saveFile(data, name, type = "application/octet-stream") {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
@@ -32,7 +33,7 @@ export async function copyText(text, message = "Copied") {
 export async function copyImage(canvas) {
   const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-  toast("Image copied");
+  toast("Picture copied");
 }
 /** "1-3, 8, 12-" -> [1, 2, 3, 8, 12, ...]; null if it does not make sense. "all" and "" mean every page; "odd" and "even" work too. */
 export function parsePages(text, last) {

@@ -1,8 +1,10 @@
 /* Confetti, and what the secret keys do. */
-import { el, toast } from "../../core/api.js";
+import { el, on, toast } from "../../core/api.js";
 import { loop, reduced, theme } from "./util.js";
 
 let canvas = null, bits = [], stop = null;
+const end = () => { if (!stop) return; stop(); stop = null; bits = []; canvas.remove(); canvas = null; };
+for (const name of ["play-close", "tab-change"]) on(name, end);
 /** Throws confetti over the whole window, with a message if there is a text. */
 export function confetti(text) {
   if (text) toast(text);
@@ -37,7 +39,7 @@ export function confetti(text) {
       pen.restore();
     }
     bits = bits.filter((bit) => bit.y < innerHeight + 30);
-    if (!bits.length) { stop(); stop = null; canvas.remove(); canvas = null; }
+    if (!bits.length) end();
   });
 }
 export function secret() {

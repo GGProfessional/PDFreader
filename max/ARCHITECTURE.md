@@ -35,7 +35,7 @@ Import what you need from `../../core/api.js` (each export is described where it
 
 `doc-open`, `doc-ready`, `doc-close` `{ doc, tab }` · `tab-change` `{ tab, before }` (tab is null in the library) · `tabs-change` · `page-change` `{ tab, page }` · `scale-change`, `rotation-change`, `view-move` `{ tab }` · `page-render`, `text-render` `{ tab, page, div }` · `index-progress` `{ doc, done, total }`, `index-ready` `{ doc, cached }` · `saved-change` `{ doc, what, detail }` · `history-change` · `find-change` · `selection` · `command` (the command that runs) · `tool-change` · `panel-change` · `theme-change` · `pref-change` `{ key, value }` · `open-other` (dropped files that are not PDFs) · `escape` · `ready`.
 
-Sent by one feature for another: `note-add` `{ text, doc, page }` (handled by library), `card-add` `{ front, back, doc, page }` (handled by study), `celebrate` `{ text }` (handled by play), `goal-reached`.
+Sent by one feature for another: `note-add` `{ text, doc, page }` and `note-restore` `{ note, done }` (handled by library), `card-add` `{ front, back, doc, page }` (handled by study), `celebrate` `{ text }` (handled by play), `goal-reached`.
 
 ## The data of a document: `doc.saved`
 

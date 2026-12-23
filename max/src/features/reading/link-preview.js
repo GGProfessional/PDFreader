@@ -1,5 +1,5 @@
 /* A small picture of the place a link goes to. */
-import { $, clamp, el, pdfjs, renderPage } from "../../core/api.js";
+import { $, clamp, el, on, pdfjs, renderPage } from "../../core/api.js";
 
 const box = el("div", { className: "rd-preview", hidden: true, role: "tooltip" });
 document.body.append(box);
@@ -33,7 +33,7 @@ async function contents(link) {
   if (known.has(key)) return known.get(key);
   const annotation = (await (await doc.pdf.getPage(page)).getAnnotations()).find((item) => item.id === section?.dataset.annotationId);
   let node = null;
-  const address = annotation?.url ?? annotation?.unsafeUrl ?? (/^(https?|mailto):/.test(link.href) && !link.href.startsWith(location.origin) ? link.href : null);
+  const address = annotation?.url ?? (/^(https?|mailto):/.test(link.href) && !link.href.startsWith(location.origin) ? link.href : null);
   if (address) node = el("div", {}, el("small", { textContent: "This link opens in your browser:" }), el("p", { textContent: address.length > 300 ? `${address.slice(0, 300)}…` : address }));
   else if (annotation?.dest) { const target = await place(doc, annotation.dest); if (target) node = await picture(doc, target); }
   known.set(key, node);
@@ -60,3 +60,5 @@ export function hover(link) {
   }, 280);
 }
 $("views").addEventListener("scroll", hide, { capture: true, passive: true });
+for (const name of ["tab-change", "tabs-change", "scale-change", "rotation-change", "command"]) on(name, hide);
+addEventListener("blur", hide);

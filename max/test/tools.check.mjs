@@ -1,22 +1,27 @@
 // Checks the PDF tools in a browser: every tool runs through its own window, and the new PDF is read again.
-// Usage: node test/tools.check.mjs [--dir dist] [--port 5203]
+// Usage: node test/tools.check.mjs [--dir dist] [--port 5203] [--part 1 | --part 2] [--only "part of a name|another"]
+// Part 1 runs every tool once, part 2 uses awkward files. Together they take about two minutes.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PDFDocument, PDFName, PDFString } from "@cantoo/pdf-lib";
+import { PDFDocument, PDFName, PDFNumber, PDFString, degrees, rgb } from "@cantoo/pdf-lib";
 import { unzipSync } from "fflate";
 import { browse } from "./browser.mjs";
 import { mixed, report } from "./fixtures.mjs";
 
 const option = (name, fallback) => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : fallback; };
-const only = option("--only", "");
+const only = option("--only", ""), part = option("--part", "");
+let section = "1";
 const folder = mkdtempSync(join(tmpdir(), "folio-tools-"));
 const file = (name, data) => { const path = join(folder, name); writeFileSync(path, data); return path; };
 const { page, open, errors, close } = await browse({ dir: option("--dir", "dist"), port: Number(option("--port", "5203")) });
 let failed = 0;
 async function check(name, job) {
-  if (only && !name.includes(only)) return;
-  try { const note = await job(); console.log(`ok   ${name}${note ? ` (${note})` : ""}`); } catch (error) { failed++; console.log(`FAIL ${name}: ${error.message.split("\n").slice(0, 3).join(" | ")}`); await page.screenshot({ path: join(folder, "failed.png") }); await page.evaluate(() => { document.querySelectorAll("dialog").forEach((node) => node.close()); document.querySelectorAll(".overlay header button").forEach((node) => node.click()); }); }
+  if (part && part !== section) return;
+  if (only && !only.split("|").some((part) => name.includes(part))) return;
+  const start = Date.now();
+  try { const note = await job(); console.log(`ok   ${name}${note ? ` (${note})` : ""}${process.env.TIMES ? ` ${Date.now() - start} ms` : ""}`); } catch (error) { failed++; console.log(`FAIL ${name}: ${error.message.split("\n").slice(0, 3).join(" | ")}`); await page.screenshot({ path: join(folder, "failed.png") }); await page.evaluate(() => { document.querySelectorAll("dialog").forEach((node) => node.close()); document.querySelectorAll(".overlay header button").forEach((node) => node.click()); }); }
 }
 const must = (value, message) => { if (!value) throw new Error(message); };
 const same = (a, b, what) => must(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
@@ -337,8 +342,208 @@ await check("1000 pages in the organiser", async () => {
   must(ms < 5000, `opening took ${ms} ms`);
   return `opens in ${ms} ms, new PDF in ${Date.now() - t} ms`;
 });
+/* ---- Awkward files */
+section = "2";
+const outlined = (pdf, entries) => { const N = PDFName.of, root = pdf.context.nextRef(), refs = entries.map(() => pdf.context.nextRef()); entries.forEach(([title, page, kid], i) => { const item = pdf.context.obj({ Title: PDFString.of(title), Parent: root, Dest: [pdf.getPage(page).ref, N("XYZ"), 0, 700, null], ...(i ? { Prev: refs[i - 1] } : {}), ...(refs[i + 1] ? { Next: refs[i + 1] } : {}) }); if (kid) { const ref = pdf.context.register(pdf.context.obj({ Title: PDFString.of(kid[0]), Parent: refs[i], Dest: [pdf.getPage(kid[1]).ref, N("Fit")] })); item.set(N("First"), ref); item.set(N("Last"), ref); item.set(N("Count"), PDFNumber.of(1)); } pdf.context.assign(refs[i], item); }); pdf.context.assign(root, pdf.context.obj({ Type: "Outlines", First: refs[0], Last: refs.at(-1), Count: refs.length })); pdf.catalog.set(N("Outlines"), root); return pdf; };
+/** Turned pages, corners away from 0,0, crop boxes (one larger than the paper), left-over scaling, an empty page, a shared list of contents, the same page twice. */
+async function oddPages() {
+  const pdf = await PDFDocument.create(), N = PDFName.of;
+  const kinds = [[[100, 200, 695, 1042], null, 90], [[0, 0, 595, 842], [50, 100, 450, 700], 270], [[-300, -400, 295, 442], null, 180], [[0, 0, 842, 595], [-50, -50, 900, 700], 0], [[0, 0, 200, 300], null, 0], [[0, 0, 595, 842], [100, 100, 500, 400], 90], [[0, 0, 595, 842], null, 0], [[0, 0, 595, 842], null, 0]];
+  for (const [i, [media, crop, turn]] of kinds.entries()) {
+    const p = pdf.addPage(), [x, y, x2, y2] = crop && i !== 3 ? crop : media;
+    if (i !== 5) { p.drawRectangle({ x: x + 5, y: y + 5, width: 60, height: 30, color: rgb(0, 0.6, 0) }); p.drawRectangle({ x: x2 - 45, y: y2 - 25, width: 40, height: 20, color: rgb(0, 0, 0.8) }); p.drawText(`Odd ${i + 1}`, { x: x + 80, y: y + 100, size: 20 }); }
+    p.node.set(N("MediaBox"), pdf.context.obj(media)); if (crop) p.node.set(N("CropBox"), pdf.context.obj(crop)); p.setRotation(degrees(turn));
+  }
+  pdf.getPage(4).node.set(N("Contents"), pdf.context.register(pdf.context.stream("0.5 0 0 0.5 30 40 cm 1 0 0 rg 0 0 50 50 re f")));
+  pdf.getPage(5).node.delete(N("Contents"));
+  await pdf.flush();
+  const shared = pdf.context.register(pdf.context.obj([pdf.context.register(pdf.context.stream("0 0.6 0 rg 20 20 90 90 re f"))]));
+  for (const i of [6, 7]) pdf.getPage(i).node.set(N("Contents"), shared);
+  const tree = pdf.catalog.lookup(N("Pages")); tree.lookup(N("Kids")).push(pdf.getPage(6).ref); tree.set(N("Count"), PDFNumber.of(9));
+  return pdf.save();
+}
+const oddFile = file("odd.pdf", await oddPages());
+/** What a tool changed on a page, as the reader shows it: [left, top, right, bottom] in points, the page size, and the amount of ink. */
+const changes = (n, name = "odd.pdf") => page.evaluate(async ([n, name]) => {
+  const draw = async (doc) => { const p = await doc.pdf.getPage(n), v = p.getViewport({ scale: 2 }), c = document.createElement("canvas"); c.width = v.width; c.height = v.height; const g = c.getContext("2d", { willReadFrequently: true }); await p.render({ canvasContext: g, canvas: c, viewport: v }).promise; return g.getImageData(0, 0, c.width, c.height); };
+  const a = await draw(folio.app.tabs.find((tab) => tab.doc.name === name).doc), b = await draw(folio.app.doc);
+  if (a.width !== b.width || a.height !== b.height) return { size: "different" };
+  let l = 1e9, t = 1e9, r = -1, d = -1, count = 0;
+  for (let i = 0; i < a.data.length; i += 4) if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) > 60) { const x = (i / 4) % a.width, y = Math.floor(i / 4 / a.width); l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); d = Math.max(d, y + 1); count++; }
+  return { box: [l, t, r, d].map((v) => v / 2), width: a.width / 2, height: a.height / 2, count };
+}, [n, name]);
+const near = (a, b, by, what) => must(Math.abs(a - b) <= by, `${what}: got ${a}, expected about ${b}`);
+await check("odd pages: numbers, headers and watermarks sit right", async () => {
+  await only1(oddFile);
+  same(await page.evaluate(() => folio.app.doc.pages), 9, "pages");
+  await result(async () => { await run("tools-numbers"); await submit(); });
+  for (let n = 1; n <= 9; n++) { const { box: [l, t, r, b], width, height } = await changes(n); near((l + r) / 2, width / 2, 2, `number on page ${n}, across`); near(height - b, 28.3, 1.5, `number on page ${n}, from the edge`); must(b - t > 5 && b - t < 9 && r - l < 9, `number on page ${n} is not upright: ${[l, t, r, b]}`); }
+  await only1(oddFile);
+  await result(async () => { await run("tools-header"); await fill("Top right", "見出し 🚀"); await fill("Bottom left", ""); await fill("Bottom right", ""); await submit(); });
+  for (let n = 1; n <= 9; n++) { const { box: [l, t, r, b], width } = await changes(n); near(r, width - 28.3, 4, `header on page ${n}, right`); near(t, 28.3, 5, `header on page ${n}, top`); must(r - l > 30 && b - t < 16, `header on page ${n}: ${[l, t, r, b]}`); }
+  for (const [text, angle] of [["DRAFT", 45], ["Черновик 草稿 🚀", 45], ["Черновик ".repeat(30).trim(), 0]]) {
+    await only1(oddFile);
+    await result(async () => { await run("tools-watermark"); await fill("Text", text); await field("Angle").locator("input").fill(String(angle)); await field("Strength (%)").locator("input").fill("100"); await submit(); });
+    for (let n = 1; n <= 9; n++) { const { box: [l, t, r, b], width, height } = await changes(n); near((l + r) / 2, width / 2, width * 0.04, `${text.slice(0, 12)} on page ${n}, across`); near((t + b) / 2, height / 2, width * 0.04, `${text.slice(0, 12)} on page ${n}, up`); if (!angle) near(r - l, width * 0.6, width * 0.03, `width of the long watermark on page ${n}`); }
+  }
+});
+await check("odd pages: sheets, crop, paper size", async () => {
+  await only1(oddFile);
+  await result(async () => { await run("tools-per-sheet"); await radio("Pages per sheet", "9"); await tick("Line around each page", false); await submit(); });
+  const far = await page.evaluate(async () => { // every cell against the page itself
+    const old = folio.app.tabs.find((tab) => tab.doc.name === "odd.pdf").doc, sheet = await folio.renderPage(folio.app.doc, 1, { scale: 2 }), W = sheet.width / 2, H = sheet.height / 2, cw = (W - 56) / 3, ch = (H - 56) / 3, out = [];
+    for (let i = 0; i < 9; i++) {
+      const v = (await old.pdf.getPage(i + 1)).getViewport({ scale: 1 }), k = Math.min(cw / v.width, ch / v.height), w = Math.round(v.width * k * 2), h = Math.round(v.height * k * 2), one = await folio.renderPage(old, i + 1, { width: w });
+      const x = (18 + (i % 3) * (cw + 10) + (cw - v.width * k) / 2) * 2, y = (18 + Math.floor(i / 3) * (ch + 10) + (ch - v.height * k) / 2) * 2;
+      const data = [[one, 0, 0, one.width, one.height], [sheet, x, y, w, h]].map(([source, ...from]) => { const c = document.createElement("canvas"); c.width = 60; c.height = 60; const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.fillStyle = "#fff"; g.fillRect(0, 0, 60, 60); g.drawImage(source, ...from, 0, 0, 60, 60); return g.getImageData(0, 0, 60, 60).data; });
+      let sum = 0; for (let j = 0; j < data[0].length; j++) sum += Math.abs(data[0][j] - data[1][j]); out.push(Math.round((sum / data[0].length) * 10) / 10);
+    }
+    return out;
+  });
+  must(far.every((n) => n < 4), `cells that differ from their page: ${far}`);
+  await only1(oddFile);
+  let r = await result(async () => { await run("tools-crop-margins"); for (const side of ["Top", "Bottom", "Right"]) await fill(`${side} (mm)`, 0); await fill("Left (mm)", 10); await submit(); });
+  same(r.pages.map((p) => p[0]), [842, 600, 595, 842, 200, 300, 595, 595, 595].map((w) => Math.round(w - 28.35)), "widths after the crop");
+  await run("tools-crop-margins"); await fill("Left (mm)", 500); await submit();
+  await page.locator(".toast", { hasText: "larger than the page" }).waitFor();
+  await only1(oddFile);
+  r = await result(async () => { await run("tools-resize"); await fill("Margin (mm)", 10); await submit(); });
+  must(r.pages.every(([w, h]) => (w === 595 && h === 842) || (w === 842 && h === 595)), `sizes ${JSON.stringify(r.pages)}`);
+  same(r.pages.map((p) => p[2]), [90, 270, 180, 0, 0, 90, 0, 0, 0], "turns");
+});
+await check("bad values are refused in words", async () => {
+  await only1(mix);
+  const refused = async (id, values, text) => { await run(id); for (const [label, value] of values) await fill(label, value); await submit(); await page.locator("dialog[open] .error", { hasText: text }).waitFor({ timeout: 2000 }); await page.keyboard.press("Escape"); await page.waitForFunction(() => !document.querySelector("dialog[open]")); };
+  for (const bad of ["0", "9", "3-1", "x", "1;2", "-3", "1.5", ","]) await refused("tools-extract", [["Pages", bad]], "Enter pages between 1 and 4");
+  await refused("tools-resize", [["Margin (mm)", 500]], "from 0 to 60");
+  await refused("tools-resize", [["Margin (mm)", ""]], "enter a number");
+  await refused("tools-crop-margins", [["Top (mm)", -5]], "0 or more");
+  await refused("tools-numbers", [["Size", 900]], "from 4 to 72");
+  await refused("tools-bates", [["Digits", 2.5]], "1 to 12 digits");
+  await refused("tools-watermark", [["Text", "  "]], "Enter a text");
+  await refused("tools-split", [["Pages per file", 0]], "1 or more");
+  await refused("tools-lock", [["Password", "a"], ["Password again", "b"]], "not the same");
+  const r = await result(async () => { await run("tools-extract"); await fill("Pages", " 4-, 2 – 3 ,2"); await submit(); });
+  same(r.count, 3, "a loosely written range");
+  await run("tools-delete"); await fill("Pages to delete", "all"); await submit(); await page.locator(".toast", { hasText: "at least one page" }).waitFor();
+});
+await check("contents lists survive merge, split and sheets", async () => {
+  const book = async (name, title) => file(name, await outlined(await PDFDocument.load(await report(6, title)), [["Part one", 0, ["Deeper", 1]], ["Part two", 3], ["The end", 5]]).save());
+  const a = await book("book-a.pdf", "Book A"), b = await book("book-b.pdf", "Book B");
+  const tree = () => page.evaluate(async () => { const { pdf } = folio.app.doc, read = async (list) => Promise.all(list.map(async ({ title, dest, items }) => [title, (await pdf.getPageIndex(dest[0])) + 1, ...(items.length ? [await read(items)] : [])])); return read(await pdf.getOutline() ?? []); });
+  await only1(a);
+  await result(async () => {
+    await run("tools-merge");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), dialog.getByRole("button", { name: "Add files" }).click()]);
+    await chooser.setFiles([b]); await page.waitForFunction(() => document.querySelectorAll(".tools-files li").length === 2);
+    await dialog.locator("li input").nth(1).fill("2-4"); await submit();
+  });
+  same(await tree(), [["book-a", 1, [["Part one", 1, [["Deeper", 2]]], ["Part two", 4], ["The end", 6]]], ["book-b", 7, [["Part one", 7, [["Deeper", 7]]], ["Part two", 9]]]], "merged contents");
+  await only1(a);
+  const zip = unzipSync((await download(async () => { await run("tools-split"); await pick("Split", "At the contents (3 parts)"); await submit(); })).bytes);
+  same(Object.keys(zip), ["book-a 1 Part one.pdf", "book-a 2 Part two.pdf", "book-a 3 The end.pdf"], "parts");
+  await only1(file("part.pdf", Object.values(zip)[0]));
+  same([await tree(), await page.evaluate(() => folio.app.doc.pages)], [[["Part one", 1, [["Deeper", 2]]]], 3], "contents of a part");
+  await only1(a);
+  await result(async () => { await run("tools-per-sheet"); await submit(); });
+  same(await tree(), [["Part one", 1, [["Deeper", 1]]], ["Part two", 2], ["The end", 3]], "contents of the sheets");
+  await only1(a);
+  await result(async () => { await run("tools-gray"); await submit(); });
+  same((await tree()).length, 3, "contents of the grey copy");
+  await only1(a);
+  const ranges = unzipSync((await download(async () => { await run("tools-split"); await pick("Split", "At the ranges I enter"); await fill("Ranges", "1,6; 2-3;"); await submit(); })).bytes);
+  same(Object.keys(ranges), ["book-a 1 (pages 1 and others).pdf", "book-a 2 (pages 2-3).pdf"], "names of ranges");
+});
+const annotate = () => page.evaluate(() => { const { doc } = folio.app; doc.saved.annotations.push({ id: "mine1", page: 1, type: "highlight", color: "#ffcc00", opacity: 0.5, rects: [[60, 710, 300, 730]], text: "x", comment: "my comment", tags: [], created: 1, modified: 1 }, { id: "mine2", page: 1, type: "text", color: "#cc0000", opacity: 1, rect: [300, 300, 540, 340], text: "Typed here", size: 20, comment: "", tags: [], created: 1, modified: 1 }); doc.changed("annotations"); });
+await check("notes made in the app and form entries come along", async () => {
+  await only1(mix);
+  await annotate();
+  await page.evaluate(async () => { const { pdf } = folio.app.doc, list = await (await pdf.getPage(3)).getAnnotations(); pdf.annotationStorage.setValue(list.find((a) => a.fieldName === "name").id, { value: "Filled in" }); });
+  await result(async () => { await run("tools-extract"); await fill("Pages", "1, 3"); await submit(); });
+  const pdf = await PDFDocument.load(await bytesOf());
+  same(pdf.getForm().getTextField("name").getText(), "Filled in", "form entry");
+  const types = () => page.evaluate(async () => (await (await folio.app.doc.pdf.getPage(1)).getAnnotations()).map((a) => a.subtype).filter((type) => type !== "Popup").sort());
+  same(await types(), ["FreeText", "Highlight", "Link", "Link"], "annotations");
+  await page.evaluate(() => folio.showTab(folio.app.tabs[0]));
+  await result(async () => { await run("tools-clean"); await tick("Comments and drawings by others"); await submit(); });
+  same(await types(), ["FreeText", "Highlight", "Link", "Link"], "marks made here stay");
+  await page.evaluate(() => folio.showTab(folio.app.tabs[0]));
+  await result(async () => { await run("tools-booklet"); await submit(); });
+  const ink = await page.evaluate(async () => { const c = await folio.renderPage(folio.app.doc, 1, { scale: 1 }), d = c.getContext("2d").getImageData(c.width / 2, 0, c.width / 2, c.height).data; let yellow = 0, red = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 230 && d[i + 2] < 180 && d[i + 1] > 180) yellow++; if (d[i] > 180 && d[i + 1] < 120 && d[i + 2] < 120) red++; } return [yellow, red]; });
+  must(ink[0] > 300 && ink[1] > 20, `marks on the booklet: ${ink}`);
+});
+await check("locked files: tools keep the lock, wrong passwords fail elsewhere too", async () => {
+  await only1(mix);
+  await result(async () => { await run("tools-lock"); await fill("Password", "tür 5"); await fill("Password again", "tür 5"); await tick("Ask readers not to print, copy or change"); await submit(); });
+  const refuses = async (bytes) => { for (const options of [{}, { password: "" }, { password: "tur 5" }]) must(!(await PDFDocument.load(bytes, options).then(() => true, () => false)), `it opens with ${JSON.stringify(options)}`); const path = file("check-lock.pdf", bytes); for (const extra of [[], ["-upw", "wrong"], ["-opw", ""]]) { const out = spawnSync("pdftotext", [...extra, path, "-"]); if (!out.error) must(out.status !== 0 && !out.stdout.toString().includes("Lantern"), "another program opens it without the password"); } const right = spawnSync("pdftotext", ["-enc", "UTF-8", "-upw", "tür 5", path, "-"]); if (!right.error) must(right.stdout.toString().includes("Annual Lantern Study"), "another program cannot open it with the password"); };
+  await refuses(await bytesOf());
+  const may = await page.evaluate(async () => [...await folio.app.doc.pdf.getPermissions()]);
+  must(![4, 8, 16].some((flag) => may.includes(flag)), `the limits are not in the file: ${may}`);
+  await annotate();
+  let r = await result(async () => { await run("tools-numbers"); await submit(); });
+  must(r.texts[0].endsWith("1") && r.count === 4, "numbers in a locked file");
+  await refuses(await bytesOf());
+  const zip = unzipSync((await download(async () => { await run("tools-split"); await submit(); })).bytes);
+  for (const part of Object.values(zip)) must(!(await PDFDocument.load(part).then(() => true, () => false)), "a part has no lock");
+  r = await result(async () => { await run("tools-merge"); await page.waitForSelector(".tools-files li input"); await submit(); });
+  await page.locator(".toast", { hasText: "has no password" }).waitFor();
+  const limited = await PDFDocument.load(await mixed()); limited.encrypt({ userPassword: "", ownerPassword: "boss", permissions: { printing: false } });
+  await only1(file("limits.pdf", await limited.save()));
+  await annotate();
+  r = await result(async () => { await run("tools-extract"); await fill("Pages", "1"); await submit(); });
+  must(r.count === 1 && r.texts[0].includes("Annual"), "a file that only asks for limits");
+});
+await check("one page, and cancelling half-way", async () => {
+  const single = file("one.pdf", await report(1));
+  for (const [id, count] of [["tools-reverse", 1], ["tools-per-sheet", 1], ["tools-booklet", 2], ["tools-rotate", 1], ["tools-repair", 1]]) { await only1(single); const r = await result(async () => { await run(id); if (!["tools-reverse", "tools-repair"].includes(id)) await submit(); }); same(r.count, count, id); }
+  await run("tools-delete"); await submit(); await page.locator(".toast", { hasText: "at least one page" }).waitFor();
+  await only1(file("long.pdf", await report(300)));
+  for (const start of [async () => { await run("tools-gray"); await submit(); }, async () => { await run("tools-images"); await submit(); }, async () => { await run("tools-split"); await submit(); }, async () => { await run("tools-per-sheet"); await submit(); }]) {
+    await start();
+    await page.locator(".working button").click();
+    await page.waitForFunction(() => !document.querySelector(".working"));
+    await page.waitForTimeout(150);
+    same(await page.evaluate(() => [folio.app.tabs.length, folio.app.doc.name]), [1, "long.pdf"], "after Cancel");
+  }
+});
+await check("pictures: see-through, huge, tiny, wrong; text in other letters", async () => {
+  const [clear, dot, huge] = (await page.evaluate(() => [[400, 200], [1, 1], [9000, 500]].map(([w, h]) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const p = c.getContext("2d"); p.fillStyle = "#0a0"; p.fillRect(0, 0, w / 2 || 1, h); return c.toDataURL().split(",")[1]; }))).map((data) => Buffer.from(data, "base64"));
+  const from = async (paths) => { const before = await page.evaluate(() => folio.app.doc?.id); const [chooser] = await Promise.all([page.waitForEvent("filechooser"), run("tools-from-images")]); await chooser.setFiles(paths); await submit(); await page.waitForFunction((id) => folio.app.doc && folio.app.doc.id !== id && folio.app.doc.openTime, before); return look(); };
+  const r = await from([file("1.png", clear), file("2.png", dot), file("3.png", huge), file("4.png", Buffer.from("not a picture"))]);
+  same(r.pages.map((p) => p.slice(0, 2)), [[300, 150], [3, 3], [6750, 375]], "sizes");
+  await page.locator(".toast", { hasText: "4.png" }).waitFor();
+  const image = (await PDFDocument.load(await bytesOf())).context.enumerateIndirectObjects().map(([, o]) => o).find((o) => o.dict?.get(PDFName.of("SMask")));
+  must(image, "the see-through part is lost");
+  await only1(mix);
+  await result(async () => { await run("tools-watermark"); await radio("Watermark", "Picture"); await field("Picture").locator("input").setInputFiles(file("clear.png", clear)); await field("Strength (%)").locator("input").fill("100"); await field("Angle").locator("input").fill("0"); await submit(); });
+  const { box, width } = await changes(2, "mixed.pdf");
+  near(box[0], width * 0.2, 2, "left edge of the picture"); near(box[2], width * 0.5, 2, "right edge of the part that is not see-through");
+  await run("tools-watermark"); await radio("Watermark", "Picture"); await field("Picture").locator("input").setInputFiles(file("bad.png", Buffer.from("nope"))); await submit();
+  await page.locator(".toast", { hasText: "This picture cannot be read" }).waitFor();
+  const text = async (name, data) => { const before = await page.evaluate(() => folio.app.doc?.id); await run("tools-from-text"); await field("From files").locator("input").setInputFiles(file(name, data)); await submit(); await page.waitForFunction(() => document.querySelector("dialog[open] h2")?.textContent === "How it looks"); await submit(); await page.waitForFunction((id) => folio.app.doc.id !== id && folio.app.doc.openTime, before); return look(); };
+  must((await text("utf16.txt", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Größe\r\nzwei", "utf16le")]))).texts[0].startsWith("Größe zwei"), "UTF-16");
+  must((await text("old.txt", Buffer.from("Gr\xf6\xdfe\rzwei\x00\x07", "latin1"))).texts[0].startsWith("Größe zwei"), "old Windows letters");
+  const emoji = await text("emoji.md", `# 日本語の見出し 🎉\n\n${"👨‍👩‍👧‍👦🇩🇪".repeat(60)}\n\nمرحبا بالعالم\n\nPlain words`);
+  must(emoji.count === 1 && emoji.texts[0].includes("Plain words"), "emoji");
+  await page.locator(".view-box[data-slot=full] .page canvas").first().screenshot({ path: join(folder, "emoji.png") });
+});
+await check("1000 pages through the tools", async () => {
+  await only1(file("report-1000.pdf", await report(1000)));
+  const times = [];
+  for (const [id, before] of [["tools-header", () => fill("Top left", "第一章")], ["tools-per-sheet"]]) {
+    await page.evaluate(() => folio.showTab(folio.app.tabs[0]));
+    const t = Date.now();
+    await result(async () => { await run(id); await before?.(); await submit(); });
+    times.push(`${id.slice(6)} ${Date.now() - t} ms`);
+  }
+  const size = await page.evaluate(() => folio.app.tabs.map((tab) => [tab.doc.name, tab.doc.pages, tab.doc.size]));
+  same(size.map((s) => s[1]).sort(), [1000, 1000, 500], "pages");
+  const [start, headed] = ["report-1000.pdf", "report-1000 (header).pdf"].map((name) => size.find((s) => s[0] === name)[2]);
+  must(headed < start + 600000, `one picture for every page: ${headed}`);
+  return times.join(", ");
+});
 await close();
-const bad = errors.filter((text) => !/Warning: (Indexing all PDF objects|Invalid|XRef)/.test(text));
+const bad = errors.filter((text) => !/Warning: (Indexing all PDF objects|Invalid|XRef)|The margins are larger than the page|This picture cannot be read|^(4|bad)\.png /.test(text));
 if (bad.length) { failed++; console.log("FAIL page errors:", [...new Set(bad)].slice(0, 8)); }
 console.log(failed ? `${failed} failed (${folder})` : "All checks passed.");
 process.exit(failed ? 1 : 0);

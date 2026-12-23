@@ -2,7 +2,8 @@
  * Recognised text. It is handed to PDF.js as if it were in the PDF, so selecting, highlighting, copying, search, tables
  * and everything else that reads text work on scans without knowing about them.
  *
- * Record: { version, pages: { [page]: { rotation, words: [[text, x0, x1, baseline, size, endOfLine], ...] } } }, in upright units (geometry.js).
+ * Record: { version, pages: { [page]: { rotation, angle?, words: [[text, x0, x1, baseline, size, endOfLine], ...] } } }, in upright units (geometry.js).
+ * rotation: how the page has to be turned to read it (a page can be scanned sideways or upside down). angle: how crooked its lines are, in degrees.
  */
 import { db, emit, setPageTexts } from "../../core/api.js";
 import { uprightOf } from "./geometry.js";
@@ -12,6 +13,18 @@ const records = new WeakMap(); // Doc -> record
 const patched = new WeakSet();
 export const recordOf = (doc) => records.get(doc) ?? null;
 export const pageRaw = (entry) => entry.words.map(([text, , , , , end], i) => text + (end ? (i < entry.words.length - 1 ? "\n" : "") : " ")).join("");
+
+/** The words in a part of a page, for tables and snips: [{ text, end, x0, y0, x1, y1 }], with the lines straight and the page the right way up. */
+export function wordsFrom(page, entry, viewport, box) {
+  const own = uprightOf(page, entry.rotation), a = ((entry.angle || 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), words = [];
+  for (const [text, x0, x1, base, size, end] of entry.words) {
+    const [x, y] = viewport.convertToViewportPoint(...own.convertToPdfPoint((x0 + x1) / 2, base - size * 0.3));
+    if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) continue;
+    const left = x0 * cos + base * sin, line = base * cos - x0 * sin;
+    words.push({ text, end: !!end, x0: left, x1: left + (x1 - x0) / cos, y0: line - size * 0.8, y1: line + size * 0.22 });
+  }
+  return words;
+}
 
 /** The words of a page as text items of PDF.js. */
 export function itemsOf(page, entry) {
@@ -40,14 +53,14 @@ function patch(doc, page) {
   return page;
 }
 /** Gives a document its recognised text. */
-export function attach(doc, record) {
-  if (record?.version !== VERSION || typeof record.pages !== "object") return;
+export function attach(doc, record, changed) {
+  if (record?.version !== VERSION || !record.pages || typeof record.pages !== "object") return;
   if (!records.has(doc)) {
     const get = doc.pdf.getPage.bind(doc.pdf);
     doc.pdf.getPage = async (n) => patch(doc, await get(n));
   }
   records.set(doc, record);
-  redraw(doc, Object.keys(record.pages).map(Number));
+  redraw(doc, changed ?? Object.keys(record.pages).map(Number));
   emit("scan-change", { doc, pages: Object.keys(record.pages).length });
   refreshTexts(doc);
 }
@@ -75,8 +88,9 @@ function redraw(doc, pages) {
 }
 /** Adds pages: { [n]: entry }. An entry without words is kept too: the page was read, and is empty. */
 export async function addPages(doc, entries) {
-  const record = records.get(doc) ?? { version: VERSION, pages: {} };
-  attach(doc, { version: VERSION, pages: { ...record.pages, ...entries } });
+  const record = records.get(doc) ?? { version: VERSION, pages: {} }, all = { version: VERSION, pages: { ...record.pages, ...entries } };
+  if (doc.closed || !doc.tabs.length) { records.set(doc, all); return keep(doc); } // closed while its pages were read: they are there the next time
+  attach(doc, all, Object.keys(entries).map(Number));
   await keep(doc);
 }
 const keep = (doc) => (doc.locked ? null : db.set("scan", doc.id, records.get(doc))); // the text of a locked file is not kept, like its index

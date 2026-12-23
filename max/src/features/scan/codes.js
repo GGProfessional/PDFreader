@@ -4,9 +4,9 @@ import { app, copyText, dialog, el, toast, working } from "../../core/api.js";
 import { renderRegion, uprightOf } from "./geometry.js";
 
 /** Reads the code in a part of a canvas, and paints over it so that the next search finds another one. */
-function readOne(pen, x, y, width, height) {
+function readOne(pen, x, y, width, height, inverted) {
   const { data } = pen.getImageData(x, y, width, height);
-  const code = jsQR(data, width, height, { inversionAttempts: "attemptBoth" });
+  const code = jsQR(data, width, height, { inversionAttempts: inverted ? "attemptBoth" : "dontInvert" });
   if (!code) return null;
   const { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } = code.location;
   pen.fillStyle = pen.strokeStyle = "#fff";
@@ -29,7 +29,7 @@ async function look({ page, viewport, box }, step, signal) {
   for (const parts of [1, 2, 3]) {
     const width = Math.ceil(canvas.width / parts), height = Math.ceil(canvas.height / parts), steps = parts * 2 - 1;
     for (let j = 0; j < steps; j++) for (let i = 0; i < steps; i++) {
-      for (let text; found.size < 50 && (text = readOne(pen, (i * width) >> 1, (j * height) >> 1, width, height));) found.add(text);
+      for (let text; found.size < 50 && (text = readOne(pen, (i * width) >> 1, (j * height) >> 1, width, height, parts === 1));) found.add(text);
       await new Promise((next) => setTimeout(next));
       signal?.throwIfAborted();
     }

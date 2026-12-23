@@ -45,7 +45,7 @@ function show(rgb, at) {
   prefs.set("scan-colours", recent);
   const copy = (text) => el("button", { title: `Copy ${text}`, textContent: text, onclick: () => { hidePop(); copyText(text, `${text} copied`); } });
   showPop(at, [el("i", { className: "scan-chip", style: { background: value } }), copy(value), copy(`rgb(${rgb.join(", ")})`), copy(hsl(rgb)),
-    recent.length > 1 && el("span", { className: "scan-recent", role: "group", "aria-label": "Last colours" }, ...recent.slice(1).map((c) => el("button", { className: "icon", title: `Copy ${c}`, "aria-label": `Copy ${c}`, onclick: () => { hidePop(); copyText(c, `${c} copied`); } }, el("i", { style: { background: c } }))))].filter(Boolean), "scan");
+    recent.length > 1 && el("span", { className: "scan-recent", role: "group", "aria-label": "Last colors" }, ...recent.slice(1).map((c) => el("button", { className: "icon", title: `Copy ${c}`, "aria-label": `Copy ${c}`, onclick: () => { hidePop(); copyText(c, `${c} copied`); } }, el("i", { style: { background: c } }))))].filter(Boolean), "scan");
 }
 tool({
   id: "scan-colour", cursor: "crosshair", hover: follow, move: follow,

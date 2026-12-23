@@ -68,6 +68,8 @@ export function upright([x1, y1, x2, y2], turn = 0) {
     default: return { w, h, m: [1, 0, 0, -1, x1, y2] };
   }
 }
+/** Which way up an annotation is: as its page, or as the view was turned when it was made. base: the page's own rotation. */
+export const turnOf = (a, base = 0) => (base + ([90, 180, 270].includes(a.turn) ? a.turn : 0)) % 360;
 export const map = ([a, b, c, d, e, f], u, v) => [a * u + c * v + e, b * u + d * v + f];
 export const rectOf = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
 /** A rectangle of w by h as the reader sees it, around a point. */

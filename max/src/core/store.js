@@ -5,8 +5,12 @@
 import { emit } from "./bus.js";
 
 const PREFIX = "max:";
+const kind = (value) => (Array.isArray(value) ? "list" : typeof value);
 export const prefs = {
-  get(key, fallback) { try { return JSON.parse(localStorage.getItem(PREFIX + key)) ?? fallback; } catch { return fallback; } },
+  /** A value of another kind than the fallback (from a damaged or hostile backup) counts as missing. */
+  get(key, fallback) {
+    try { const value = JSON.parse(localStorage.getItem(PREFIX + key)) ?? fallback; return fallback === undefined || fallback === null || kind(value) === kind(fallback) ? value : fallback; } catch { return fallback; }
+  },
   set(key, value) {
     try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); } catch { return false; }
     emit("pref-change", { key, value });
@@ -23,6 +27,7 @@ function open() {
     request.onerror = () => reject(request.error);
   }));
 }
+open().catch(() => {}); // right away: the first file that is opened needs it
 const pending = new Set(); // writes that are not on disk yet
 async function run(mode, action) {
   const database = await open();
@@ -31,6 +36,7 @@ async function run(mode, action) {
     const request = action(tx.objectStore("kv"));
     tx.oncomplete = () => resolve(request?.result);
     tx.onerror = tx.onabort = () => reject(tx.error);
+    if (mode === "readwrite") tx.commit(); // at once: a page that is closing cannot answer any more
   });
 }
 function write(action) {

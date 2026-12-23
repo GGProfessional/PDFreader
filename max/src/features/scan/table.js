@@ -1,6 +1,7 @@
 /* Turns words with places into rows and columns, shows them for correction, and copies or saves them. */
 import { app, copyText, dialog, el, saveFile, toast, working } from "../../core/api.js";
 import { inside, joinWords, linesOf, renderRegion, uprightOf, wordsOf } from "./geometry.js";
+import { recordOf, wordsFrom } from "./record.js";
 import { toCsv, toTsv, toXlsx } from "./spreadsheet.js";
 
 /** Words of a line that stand together: [{ x0, x1, words }]. A gap wider than a letter starts a new piece. */
@@ -12,46 +13,76 @@ function pieces(line) {
   }
   return out;
 }
-/** Rows and columns: [["cell", ...], ...]. Columns are where nearly every line leaves the same gap. */
+const middleOf = (piece) => (piece.x0 + piece.x1) / 2;
+/**
+ * Where the columns end: the places that every line leaves free. If there is no such place between two columns, one line may cross it
+ * (a heading above several columns), but only where at least two lines have something on both sides.
+ */
+function cutsOf(lines, height) {
+  const edges = [...new Set(lines.flatMap((line) => line.pieces.flatMap((p) => [p.x0, p.x1])))].sort((a, b) => a - b);
+  const allowed = Math.max(Math.floor(lines.length * 0.12), lines.length > 3 ? 1 : 0), groups = [];
+  let group = null;
+  for (let i = 0; i < edges.length - 1; i++) {
+    const from = edges[i], to = edges[i + 1], middle = (from + to) / 2;
+    const covered = lines.filter((line) => line.pieces.some((p) => p.x0 < middle && p.x1 > middle)).length;
+    if (covered > allowed) { group = null; continue; }
+    if (!group) groups.push(group = []);
+    const last = group.at(-1);
+    if (last?.covered === covered) last.to = to; else group.push({ from, to, covered });
+  }
+  const wide = (gap) => gap.to - gap.from > height * 0.35;
+  return groups.flatMap((parts) => {
+    const free = parts.filter((gap) => !gap.covered && wide(gap));
+    if (free.length) return free;
+    const crossed = parts.filter((gap) => gap.covered && wide(gap) && lines.filter((line) => line.pieces.some((p) => p.x1 <= gap.from + 0.01) && line.pieces.some((p) => p.x0 >= gap.to - 0.01)).length > 1);
+    return crossed.sort((a, b) => a.covered - b.covered || b.to - b.from - a.to + a.from).slice(0, 1);
+  }).map((gap) => (gap.from + gap.to) / 2);
+}
+/** Rows and columns: [["cell", ...], ...]. */
 export function tableOf(words) {
   const lines = linesOf(words).map((line) => ({ ...line, pieces: pieces(line) }));
   if (!lines.length) return [];
-  const full = lines.filter((line) => line.pieces.length > 1), counted = full.length ? full : lines;
-  const edges = [...new Set(counted.flatMap((line) => line.pieces.flatMap((p) => [p.x0, p.x1])))].sort((a, b) => a - b);
-  const left = edges[0], right = edges.at(-1), allowed = Math.floor(counted.length * 0.12); // one title across the columns does no harm
-  const gaps = [];
-  for (let i = 0; i < edges.length - 1; i++) {
-    const middle = (edges[i] + edges[i + 1]) / 2;
-    const covered = counted.filter((line) => line.pieces.some((p) => p.x0 < middle && p.x1 > middle)).length;
-    if (covered > allowed || edges[i] < left || edges[i + 1] > right) continue;
-    const last = gaps.at(-1);
-    if (last && last.to === edges[i]) { last.to = edges[i + 1]; if (covered < last.covered) Object.assign(last, { covered, at: middle }); } else gaps.push({ from: edges[i], to: edges[i + 1], covered, at: middle });
-  }
-  const height = words.reduce((sum, w) => sum + w.y1 - w.y0, 0) / words.length;
-  const cuts = gaps.filter((gap) => gap.to - gap.from > height * 0.35).map((gap) => (gap.covered ? gap.at : (gap.from + gap.to) / 2));
+  const full = lines.filter((line) => line.pieces.length > 1);
+  const height = words.reduce((sum, w) => sum + w.y1 - w.y0, 0) / words.length, cuts = cutsOf(full.length ? full : lines, height);
+  const column = (x) => cuts.filter((cut) => x > cut).length;
   const rows = lines.map((line) => {
     const cells = Array.from({ length: cuts.length + 1 }, () => []);
     for (const piece of line.pieces) {
-      const across = cuts.filter((cut) => piece.x0 < cut && piece.x1 > cut).length;
-      if (across && line.pieces.length === 1) cells[cuts.filter((cut) => piece.x0 >= cut).length].push(...piece.words); // a title stays whole
-      else for (const word of piece.words) cells[cuts.filter((cut) => (word.x0 + word.x1) / 2 > cut).length].push(word);
+      let at = column(piece.x0 + 0.01);
+      piece.words.forEach((word, i) => {
+        // A heading above several columns stays whole. Only a clear gap, as between two numbers, divides a piece.
+        if (i && column(middleOf(word)) > at && word.x0 - piece.words[i - 1].x1 > height * 0.5) at = column(middleOf(word));
+        cells[at].push(word);
+      });
     }
     return cells.map(joinWords);
   });
   const used = rows[0].map((_, c) => rows.some((row) => row[c]));
   return rows.map((row) => row.filter((_, c) => used[c]));
 }
-/** The words of the most table-like part of a page: the longest run of lines with at least two pieces, evenly set. */
+/** The words of the most table-like part of a page: the longest run of lines whose pieces stand below each other. */
 export function guess(words) {
   const lines = linesOf(words).map((line) => ({ ...line, pieces: pieces(line) }));
   let best = [], run = [];
   const score = (list) => list.reduce((n, line) => n + line.pieces.length - 1, 0);
-  const close = () => { if (run.length >= 3 && score(run) > score(best)) best = run; run = []; };
+  const close = () => {
+    while (run.at(-1)?.pieces.length === 1 && run.at(-1).loose) run.pop();
+    const full = run.filter((line) => line.pieces.length > 1), counts = full.flatMap((line) => line.pieces.map((p) => p.words.length));
+    // Two columns of ordinary text are no table: they have long pieces on every line.
+    const prose = full.every((line) => line.pieces.length === 2) && counts.reduce((a, b) => a + b, 0) / counts.length > 4 && counts.filter((n) => n < 3).length < counts.length * 0.3;
+    if (full.length >= 3 && !prose && score(run) > score(best)) best = run;
+    run = [];
+  };
+  const near = (line, other, height) => line.pieces.some((p) => other.pieces.some((q, i) => i > 0 && (Math.abs(p.x0 - q.x0) < height || Math.abs(p.x1 - q.x1) < height || Math.abs(middleOf(p) - middleOf(q)) < height / 2)));
   for (const line of lines) {
-    const last = run.at(-1), height = line.y1 - line.y0;
-    if (line.pieces.length < 2) { close(); continue; }
-    const lines_up = !last || line.pieces.some((p) => last.pieces.some((q, i) => i > 0 && (Math.abs(p.x0 - q.x0) < height || Math.abs(p.x1 - q.x1) < height || Math.abs(p.x0 + p.x1 - q.x0 - q.x1) < height)));
-    if (last && (line.y0 - last.y1 > height * 3.5 || !lines_up)) close();
+    const last = run.at(-1), height = line.y1 - line.y0, far = last && line.y0 - last.y1 > height * 3.5;
+    if (line.pieces.length < 2) {
+      // A row with one filled cell, or the second line of a cell, belongs to the table if it is no wider than a column.
+      const [left, right] = [Math.min(...run.flatMap((l) => l.pieces.map((p) => p.x0))), Math.max(...run.flatMap((l) => l.pieces.map((p) => p.x1)))], [only] = line.pieces;
+      if (!last || last.loose || far || line.y0 - last.y1 > height * 1.6 || only.x1 - only.x0 > (right - left) * 0.5 || only.x0 < left - height) close(); else run.push(Object.assign(line, { loose: true }));
+      continue;
+    }
+    if (last && (far || !run.slice(-6).some((other) => near(line, other, height)))) close();
     run.push(line);
   }
   close();
@@ -59,15 +90,17 @@ export function guess(words) {
 }
 
 /** The words in an area, recognised first if the page is a picture. */
-async function wordsIn({ page, viewport, box }) {
+async function wordsIn({ doc, page, viewport, box }) {
+  const known = recordOf(doc)?.pages[page.pageNumber];
+  if (known?.words.length) { const words = wordsFrom(page, known, viewport, box); if (words.length) return words; }
   const words = inside(await wordsOf(page, viewport), box);
   if (words.length) return words;
   const { read, withWorkers } = await import("./ocr.js");
   let found = [];
-  const done = await working("Recognising text…", async (step, signal) => {
-    await withWorkers(1, signal, async (worker) => {
+  const done = await working("Recognizing text…", async (step, signal) => {
+    await withWorkers(1, signal, async (lane) => {
       const scale = Math.min(300 / 72, 4200 / Math.max(box.x1 - box.x0, box.y1 - box.y0));
-      found = (await read(worker, await renderRegion(page, viewport, box, scale), scale)).map(([text, x0, x1, base, size]) => ({ text, x0, x1, y0: base - size * 0.8, y1: base + size * 0.22 }));
+      found = (await read(lane, await renderRegion(page, viewport, box, scale), { scale, flat: true, mode: "6" })).words.map(([text, x0, x1, base, size]) => ({ text, x0, x1, y0: base - size * 0.8, y1: base + size * 0.22 }));
     });
     return true;
   });
@@ -83,7 +116,7 @@ export async function grab(area) {
 export async function findTable() {
   const { doc, view } = app;
   const page = await doc.pdf.getPage(view.page), viewport = uprightOf(page, view.viewer.pagesRotation);
-  const words = await wordsIn({ page, viewport, box: { x0: 0, y0: 0, x1: viewport.width, y1: viewport.height } });
+  const words = await wordsIn({ doc, page, viewport, box: { x0: 0, y0: 0, x1: viewport.width, y1: viewport.height } });
   if (!words) return;
   const rows = tableOf(guess(words));
   if (rows.length < 3) return toast("No table was found on this page. Use “Table” and drag a rectangle over it.");

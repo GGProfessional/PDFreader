@@ -30,7 +30,7 @@ export default [${features.map((name, i) => `["${name}", f${i}]`).join(", ")}];`
 };
 
 const result = await build({
-  entryPoints: { main: join(root, "src/main.js"), "index-worker": join(root, "src/core/index-worker.js") },
+  entryPoints: { main: join(root, "src/main.js"), warm: join(root, "src/core/warm.js"), "index-worker": join(root, "src/core/index-worker.js") },
   outdir: out, bundle: true, splitting: true, format: "esm", minify: true, target: "chrome140", metafile: true, charset: "utf8",
   chunkNames: "chunks/[name]-[hash]", assetNames: "assets/[name]", legalComments: "none", logLevel: "warning",
   loader: { ".woff2": "file", ".svg": "dataurl", ".gif": "dataurl", ".png": "dataurl" }, plugins: [featureList], external: ["node:*", "fs", "path", "crypto"],
@@ -45,7 +45,16 @@ writeFileSync(join(out, "index.html"), text(join(root, "src/index.html")).replac
 
 const pdfjs = join(modules, "pdfjs-dist");
 mkdirSync(join(out, "pdfjs"));
-for (const name of ["pdf.worker.min.mjs", "pdf.renderer.min.mjs"]) cpSync(join(pdfjs, "build", name), join(out, "pdfjs", name));
+cpSync(join(pdfjs, "build/pdf.renderer.min.mjs"), join(out, "pdfjs/pdf.renderer.min.mjs"));
+/*
+ * One change to the parser of PDF.js: to find a page, it walks the page tree and reads every page before it, and it always looks for
+ * the last page when a file opens. In a long file with a flat page tree (as many entries as pages) the entry can be read directly.
+ * If anything about the tree is unusual, flatPage gives null and the normal way is taken.
+ */
+const FLAT_PAGE = `async flatPage(i){try{const top=this.toplevelPagesDict,kids=top.getRaw("Kids"),count=top.getRaw("Count");if(!Array.isArray(kids)||kids.length!==count||!(kids[i]instanceof Ref))return null;const nodes=await Promise.all([kids[i],kids[0],kids[count-1]].map(ref=>this.xref.fetchAsync(ref)));if(!nodes.every(node=>node instanceof Dict&&isName(node.getRaw("Type"),"Page")))return null;this.pageKidsCountCache.has(kids[i])||this.pageKidsCountCache.put(kids[i],1);this.pageIndexCache.has(kids[i])||this.pageIndexCache.put(kids[i],i);return[nodes[0],kids[i]]}catch{return null}}`;
+const parser = readFileSync(join(pdfjs, "build/pdf.worker.min.mjs"), "utf8"), walk = "async getPageDict(e){";
+if (parser.split(walk).length !== 2 || !["toplevelPagesDict", "pageKidsCountCache", "pageIndexCache"].every((name) => parser.includes(`this.${name}`))) throw new Error("PDF.js has changed: look at FLAT_PAGE in scripts/build.mjs.");
+writeFileSync(join(out, "pdfjs/pdf.worker.min.mjs"), parser.replace(walk, () => `/* Changed for Folio Max: flatPage */${FLAT_PAGE}${walk}const flat=await this.flatPage(e);if(flat)return flat;`));
 for (const name of ["cmaps", "standard_fonts", "iccs"]) cpSync(join(pdfjs, name), join(out, "pdfjs", name), { recursive: true });
 mkdirSync(join(out, "pdfjs/wasm"));
 for (const name of ["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"]) cpSync(join(pdfjs, "wasm", name), join(out, "pdfjs/wasm", name));

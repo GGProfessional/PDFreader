@@ -29,6 +29,11 @@ function measure() {
 /** Where the window is in the document: page and part of the page at its top and bottom edge. */
 function position(view, sizes) {
   const { box } = view;
+  if (view.viewer.scrollMode === 3) { // one page at a time: the others are not on screen
+    const node = view.pageView(view.page).div, top = sizes.tops[view.page - 1], height = sizes.heights[view.page - 1];
+    const part = (y) => top + clamp((y - node.offsetTop) / (node.offsetHeight || 1), 0, 1) * height;
+    return [part(box.scrollTop), part(box.scrollTop + box.clientHeight)];
+  }
   const at = (offset) => {
     const div = view.pageView(view.page).div;
     let n = view.page, node = div;
@@ -93,8 +98,9 @@ function jump(e) {
   i = Math.max(0, i);
   const part = clamp((y - sizes.tops[i]) / sizes.heights[i], 0, 1);
   if (view.viewer.scrollMode === 3) return view.goTo(i + 1);
-  const { div } = view.pageView(i + 1);
   if (e.type === "pointerdown") view.remember();
+  if (view.viewer.scrollMode === 1) return view.goTo(i + 1, null, { remember: false });
+  const { div } = view.pageView(i + 1);
   view.box.scrollTop = div.offsetTop + part * div.offsetHeight - view.box.clientHeight / 2;
 }
 export function setMap(show) {
@@ -102,7 +108,7 @@ export function setMap(show) {
   map?.node.remove();
   map = null;
   if (!show) return;
-  const canvas = el("canvas"), node = el("div", { className: "rd-map", title: "Click to go to a place", role: "img", "aria-label": "Minimap of the document" }, canvas);
+  const canvas = el("canvas"), node = el("div", { className: "rd-map", title: "Click to go to a place", role: "img", "aria-label": "Minimap of the file" }, canvas);
   node.onpointerdown = (e) => { if (!map.sizes) return; e.preventDefault(); node.setPointerCapture(e.pointerId); jump(e); node.onpointermove = jump; };
   node.onpointerup = node.onpointercancel = () => { node.onpointermove = null; };
   node.onwheel = (e) => { if (!e.ctrlKey && app.view) app.view.box.scrollTop += e.deltaY; };

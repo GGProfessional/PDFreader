@@ -15,6 +15,6 @@ export function open() {
     input.value = now[key];
     return el("label", { className: "field range" }, el("span", { className: "label", textContent: label }), input, output);
   };
-  return dialog({ title: "Page colour", className: "rd-tint-box", body: [names, colour("Paper (custom)", "paper"), colour("Text (custom)", "ink"), slider("Contrast", "contrast", 0.5, 2), slider("Brightness", "brightness", 0.4, 1.4)],
+  return dialog({ title: "Page color", className: "rd-tint-box", body: [names, colour("Paper (custom)", "paper"), colour("Text (custom)", "ink"), slider("Contrast", "contrast", 0.5, 2), slider("Brightness", "brightness", 0.4, 1.4)],
     actions: [["Reset", () => { save({ contrast: 1, brightness: 1 }); setTint("Original"); return true; }], ["Done", true, { primary: true }]] });
 }

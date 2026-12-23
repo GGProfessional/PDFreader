@@ -2,7 +2,10 @@
 import { prefs } from "../../core/api.js";
 import { hash, rng } from "./util.js";
 
-let context = null, master = null;
+let context = null, master = null, resting = 0, until = 0;
+/** Without this the sound card would stay in use for ever after the first tone. */
+const rest = () => { resting = 0; if (playing.size || music || context.currentTime < until + 1.5) resting = setTimeout(rest, 1500); else context.suspend(); };
+const lasts = (ctx, end) => { if (ctx === context) until = Math.max(until, end); };
 /** The sound output, started when it is first needed. */
 export function audio() {
   if (!context) {
@@ -13,6 +16,7 @@ export function audio() {
     master.connect(soft).connect(context.destination);
   }
   if (context.state === "suspended") context.resume();
+  resting ||= setTimeout(rest, 1500);
   return { context, master };
 }
 export const setVolume = (value) => { prefs.set("play-volume", value); if (master) master.gain.setTargetAtTime(value, context.currentTime, 0.05); };
@@ -96,6 +100,7 @@ export function setNoise(name, level) {
     playing.delete(name);
     now.gain.gain.setTargetAtTime(0, context.currentTime, 0.15);
     now.source.stop(context.currentTime + 0.8);
+    lasts(context, context.currentTime + 0.8);
     return;
   }
   const { context: ctx, master: out } = audio();
@@ -113,6 +118,7 @@ export function setNoise(name, level) {
 /* ---- Instruments */
 const hertz = (note) => 440 * 2 ** ((note - 69) / 12);
 export function note(ctx, out, at, pitch, length, level = 0.1, kind = "keys") {
+  lasts(ctx, at + length);
   const gain = ctx.createGain(), filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
   filter.frequency.setValueAtTime(kind === "bass" ? 420 : kind === "bell" ? 5000 : 1500, at);
@@ -137,17 +143,18 @@ function burst(ctx) { // half a second of white noise, for drums and paper
   if (!bursts.has(ctx)) { const buffer = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate), data = buffer.getChannelData(0), random = rng(5); for (let i = 0; i < data.length; i++) data[i] = random() * 2 - 1; bursts.set(ctx, buffer); }
   return bursts.get(ctx);
 }
-function hiss(ctx, out, at, { type = "highpass", from, to = from, length, level, q = 0.7 }) {
+function hiss(ctx, out, at, { type = "highpass", from, to = from, length, level, q = 0.7, attack = 0, offset = 0 }) {
+  lasts(ctx, at + length);
   const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
   source.buffer = burst(ctx);
   filter.type = type;
   filter.Q.value = q;
   filter.frequency.setValueAtTime(from, at);
   filter.frequency.exponentialRampToValueAtTime(to, at + length);
-  gain.gain.setValueAtTime(level, at);
+  if (attack) { gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(level, at + attack); } else gain.gain.setValueAtTime(level, at);
   gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
   source.connect(filter).connect(gain).connect(out);
-  source.start(at, 0, length + 0.02);
+  source.start(at, offset, length + 0.02);
 }
 function kick(ctx, out, at) {
   const tone = ctx.createOscillator(), gain = ctx.createGain();
@@ -215,9 +222,15 @@ export function stopAll() { for (const name of [...playing.keys()]) setNoise(nam
 /* ---- Short sounds */
 export function pageTurn(level = 1, game = false) {
   if (game && !prefs.get("play-game-sound", true)) return;
-  const { context: ctx, master: out } = audio(), at = ctx.currentTime + 0.01;
-  hiss(ctx, out, at, { type: "bandpass", from: 1100, to: 4200, length: 0.17, level: 0.10 * level, q: 0.8 });
-  hiss(ctx, out, at + 0.12, { type: "bandpass", from: 3200, to: 700, length: 0.2, level: 0.13 * level, q: 0.7 });
+  const { context: ctx, master: out } = audio();
+  paper(ctx, out, ctx.currentTime + 0.01, level);
+}
+/** Paper: it is lifted, sweeps over and lands. Every turn is a little different. */
+export function paper(ctx, out, at, level = 1, random = Math.random) {
+  const vary = (value) => value * (0.86 + random() * 0.28), offset = () => random() * 0.15;
+  hiss(ctx, out, at, { type: "bandpass", from: vary(1500), to: vary(3800), length: 0.15, level: 0.09 * level, q: 0.9, attack: 0.02, offset: offset() });
+  hiss(ctx, out, at + 0.09, { type: "bandpass", from: vary(3600), to: vary(1100), length: vary(0.26), level: 0.16 * level, q: 0.6, attack: 0.07, offset: offset() });
+  hiss(ctx, out, at + vary(0.3), { type: "lowpass", from: vary(520), to: 180, length: 0.09, level: 0.2 * level, attack: 0.006, offset: offset() });
 }
 let lastBlip = 0;
 /** A short tone for games. pitch as a piano key (69 is A). */

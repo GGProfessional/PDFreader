@@ -23,11 +23,12 @@ const HOME = `${ORIGIN}/`;
 const pages = new Map(JSON.parse(readFileSync(join(dist, "files.json"), "utf8")).map((name) => [name, join(dist, ...name.split("/"))]));
 
 // What every start needs is read while the window is being made.
-const early = new Map(["/index.html", "/main.css", "/main.js", ...[...readFileSync(pages.get("/index.html"), "utf8").matchAll(/modulepreload" href="([^"]+)"/g)].map(([, name]) => name)].filter((name) => pages.has(name)).map((name) => [name, readFile(pages.get(name))]));
+const early = new Map(["/index.html", "/warm.js", "/pdfjs/pdf.worker.min.mjs", "/pdfjs/pdf.renderer.min.mjs", "/main.css", "/main.js", ...[...readFileSync(pages.get("/index.html"), "utf8").matchAll(/modulepreload" href="([^"]+)"/g)].map(([, name]) => name)].filter((name) => pages.has(name)).map((name) => [name, readFile(pages.get(name))]));
 
 let win = null;
 let pageReady = false;
 let cameWithFiles = false; // PDFs were waiting when the page started
+let crashed = false; // the last page stopped working; its tabs must not come back, or it would stop again and again
 let tokens;
 const waiting = []; // PDFs to open once the page is ready
 const saving = new Set(); // files being written to disk
@@ -36,6 +37,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 app.enableSandbox();
 app.commandLine.appendSwitch("disable-background-networking");
 app.commandLine.appendSwitch("disable-component-update");
+app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); // no name on the internet can be looked up, not even by Chromium itself
 app.setAppUserModelId("app.folio.max");
 
 /* ---------------------------------------------------------------- Opening PDFs */
@@ -76,7 +78,10 @@ async function serveOpened(path, range) {
   let size;
   try { const info = await stat(path); if (!info.isFile()) return refuse(404); size = info.size; } catch { return refuse(404); }
   const headers = { ...HEADERS, "Content-Type": "application/pdf", "Accept-Ranges": "bytes", "Cache-Control": "no-store" };
-  if (range === null) return new Response(size ? Readable.toWeb(createReadStream(path)) : null, { headers: { ...headers, "Content-Length": String(size) } });
+  if (range === null) {
+    const body = !size ? null : size < 3e7 ? await readFile(path) : Readable.toWeb(createReadStream(path, { highWaterMark: 2 ** 20 })); // in one piece is much faster
+    return new Response(body, { headers: { ...headers, "Content-Length": String(body?.length ?? size) } });
+  }
   const match = /^bytes=(\d{1,15})-(\d{1,15})?$/.exec(range);
   const start = match ? Number(match[1]) : NaN, end = match?.[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
   if (!(start < size) || end < start) return refuse(416, { "Content-Range": `bytes */${size}` });
@@ -110,18 +115,18 @@ let asking = false;
 async function offerLink(address) {
   let url;
   try { url = new URL(address); } catch { return; }
-  if (!["https:", "http:", "mailto:"].includes(url.protocol) || asking) return;
+  if (!["https:", "http:", "mailto:"].includes(url.protocol) || asking || !win) return;
   asking = true;
   try {
     const mail = url.protocol === "mailto:";
-    const full = url.href.length > 400 ? `${url.href.slice(0, 400)}…` : url.href;
+    const full = url.href.length > 400 ? `${url.href.slice(0, 300)} … (${url.href.length - 400} more characters) … ${url.href.slice(-100)}` : url.href;
     const { response } = await dialog.showMessageBox(win, {
       type: "question", buttons: ["Open", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
       message: mail ? "Write an email from this link?" : `Open ${url.host} in your browser?`,
-      detail: `This document links to:\n${full}\n\nOnly open links you trust.`,
+      detail: `This file links to:\n${full}\n\nOnly open links you trust.`,
     });
     if (response === 0) await shell.openExternal(url.href);
-  } finally { asking = false; }
+  } catch (error) { console.error("The link could not be opened:", error); } finally { asking = false; }
 }
 
 app.on("web-contents-created", (_event, contents) => {
@@ -139,7 +144,7 @@ const answer = (channel, fn) => ipcMain.handle(channel, (event, value) => { if (
 answer("adopt", (path) => (typeof path === "string" && path ? tokens.add(path) : null));
 answer("info", (token) => { const info = describe(token); return info && { name: info.name, size: info.size }; });
 answer("forget", (token) => tokens.remove(token));
-answer("has-files", () => cameWithFiles || waiting.length > 0);
+answer("has-files", () => cameWithFiles || waiting.length > 0 || crashed);
 ipcMain.on("page-ready", (event) => { if (!isPage(event)) return; pageReady = true; cameWithFiles = waiting.length > 0; sendWaiting(); });
 ipcMain.on("flushed", (event) => { if (isPage(event)) flushed?.(); });
 
@@ -210,9 +215,10 @@ function createWindow() {
   });
   win.webContents.on("render-process-gone", async (_event, { reason }) => {
     pageReady = false;
+    crashed = true;
     flushed?.();
     if (reason === "clean-exit" || !win || closing) return;
-    await dialog.showMessageBox(win, { type: "error", message: "The reader stopped working and will restart.", detail: "The PDF may be damaged or too large. Your notes and annotations are saved." });
+    await dialog.showMessageBox(win, { type: "error", message: "The reader stopped working and will restart.", detail: "The PDF may be damaged or too large. Your notes and annotations are saved. The tabs that were open are not opened again, so that you can go on." });
     win?.loadURL(HOME);
   });
   win.on("blur", () => win.webContents.session.flushStorageData());

@@ -2,11 +2,12 @@
 const NUMBER = /^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/;
 const asNumber = (text) => (NUMBER.test(text) && !/^[-+]?0\d/.test(text) && text.replace(/\D/g, "").length < 16 ? Number(text.replaceAll(",", "")) : null);
 /** A cell from a PDF must never become a formula in a spreadsheet: such cells get an apostrophe in front. */
-const harmless = (text) => (/^[=+\-@\t\r]/.test(text) && !NUMBER.test(text) ? `'${text}` : text);
+const PLAIN = /^[-+]?\s?[$€£¥]?\s?[\d.,]*\s?%?$/; // -3.2 %, +$40 or a single dash
+const harmless = (text) => (/^[=+\-@\t\r]/.test(text) && !PLAIN.test(text) ? `'${text}` : text);
 
 export const toTsv = (rows) => rows.map((row) => row.map((text) => harmless(text.replace(/[\t\r\n]+/g, " "))).join("\t")).join("\r\n");
 /** With a byte order mark, so that Excel reads accents correctly. */
-export const toCsv = (rows) => `\ufeff${rows.map((row) => row.map((text) => { const safe = harmless(text); return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe; }).join(",")).join("\r\n")}\r\n`;
+export const toCsv = (rows) => `\ufeff${rows.map((row) => row.map((text) => { const safe = harmless(text); return /[",;\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe; }).join(",")).join("\r\n")}\r\n`;
 
 const xml = (text) => text.replace(/[^\t\n\r\x20-\ud7ff\ue000-\ufffd]/g, "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 function columnName(c) { let name = ""; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name; return name; }

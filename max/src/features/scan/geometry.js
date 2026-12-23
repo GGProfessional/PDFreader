@@ -2,7 +2,7 @@
  * Where words are on a page. All boxes here are in "upright units": PDF units of the page as it is shown at rotation `rotation`,
  * origin top left. That way text always runs along x, also on rotated pages.
  */
-import { el } from "../../core/api.js";
+import { el, pdfjs } from "../../core/api.js";
 
 export const uprightOf = (page, rotation = 0) => page.getViewport({ scale: 1, rotation: (page.rotate + rotation) % 360 });
 export function toUpright(viewport, [x1, y1, x2, y2]) {
@@ -49,10 +49,11 @@ export function linesOf(words) {
 export const joinWords = (words) => words.reduce((text, w, i) => text + (i && w.x0 - words[i - 1].x1 > (w.y1 - w.y0) * 0.08 ? " " : "") + w.text, "");
 export const textOf = (words) => linesOf(words).map((line) => joinWords(line.words)).join("\n");
 
-/** Draws a part of a page. box in upright units; pixels: output size limit for the longer side. */
+/** Draws a part of a page, with what was typed into its form. box in upright units, scale in pixels per unit. */
 export async function renderRegion(page, viewport, box, scale) {
   const width = Math.max(1, Math.round((box.x1 - box.x0) * scale)), height = Math.max(1, Math.round((box.y1 - box.y0) * scale));
   const canvas = el("canvas", { width, height });
-  await page.render({ canvas, viewport: page.getViewport({ scale, rotation: viewport.rotation, offsetX: -box.x0 * scale, offsetY: -box.y0 * scale }), background: "#ffffff" }).promise;
+  canvas.getContext("2d", { willReadFrequently: true }); // its pixels are read afterwards
+  await page.render({ canvas, viewport: page.getViewport({ scale, rotation: viewport.rotation, offsetX: -box.x0 * scale, offsetY: -box.y0 * scale }), annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE, background: "#ffffff" }).promise;
   return canvas;
 }

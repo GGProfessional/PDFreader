@@ -17,13 +17,15 @@
 .markup-slider input { width: 84px; }
 #markup-bar { position: absolute; left: 12px; right: 12px; bottom: 16px; width: max-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 7px 8px 7px 12px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 14px; background: var(--bar); border-radius: 12px; box-shadow: var(--float); }
 #markup-bar .button { min-height: 30px; padding: 4px 12px; }
+@media (max-width: 1080px) { #markup-bar:has(.markup-slider ~ .markup-slider) > small { display: none; } }
 .markup-check { display: flex; align-items: center; gap: 6px; }
 .markup-write { position: absolute; z-index: 30; margin: 0; padding: 0; border: 0; border-radius: 0; min-height: 0; background: rgb(255 255 255 / .85); outline: 2px solid #1f6fff; outline-offset: 2px; resize: none; overflow: hidden; font-family: Helvetica, Arial, "Liberation Sans", sans-serif; }
 body.markup-fields .annotationLayer :is(input, select, textarea) { background-color: rgb(120 170 255 / .32) !important; outline: 1px solid rgb(40 100 230 / .6); }
 
 .panel-annotations { display: flex; flex-direction: column; gap: 8px; }
 .markup-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.markup-filter :is(input, .row) { grid-column: 1 / -1; }
+.markup-filter :is(input, .row, select:nth-of-type(3)) { grid-column: 1 / -1; }
+.markup-filter select { padding-left: 8px; }
 .markup-list { flex: 1; }
 .markup-list h3 { margin: 10px 7px 2px; color: var(--mute); }
 .markup-list .go { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 1px 8px; align-items: center; }

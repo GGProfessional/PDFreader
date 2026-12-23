@@ -1,5 +1,5 @@
 /* Shared by the games. */
-import { app, clamp, el, iconButton, overlay, prefs, renderPage, toast } from "../../core/api.js";
+import { app, clamp, el, emit, iconButton, on, overlay, prefs, renderPage, toast } from "../../core/api.js";
 
 export const hash = (text) => { let h = 2166136261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 /** A random number generator that always gives the same numbers for the same seed. */
@@ -10,30 +10,43 @@ export const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 1
 export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
-/** Calls fn(seconds since the last frame, seconds in total) for every frame until the returned function is called. */
+/** Calls fn(seconds since the last frame, seconds in total) for every frame until the returned function is called.
+    When fn returns false nothing moves any more: no frames are asked for until stop.wake() is called. */
 export function loop(fn) {
-  let id, last = performance.now(), total = 0, running = true;
+  let id = 0, last = 0, total = 0, running = true;
   const tick = (now) => {
+    id = 0;
     if (!running) return;
-    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    const dt = last ? Math.min(0.05, Math.max(0, (now - last) / 1000)) : 1 / 60;
     last = now;
     total += dt;
-    fn(dt, total);
-    if (running) id = requestAnimationFrame(tick);
+    if (fn(dt, total) === false && !id) last = 0; else wake();
   };
-  id = requestAnimationFrame(tick);
-  return () => { running = false; cancelAnimationFrame(id); };
+  const wake = () => { if (running && !id) id = requestAnimationFrame(tick); };
+  const stop = () => { running = false; cancelAnimationFrame(id); id = 0; };
+  stop.wake = wake;
+  wake();
+  return stop;
 }
+/** False if the person went to another document while a game was still getting ready. */
+export const stillHere = (doc) => app.doc === doc;
 
-/** A full-window game: an overlay with controls in its header. Everything given to layer.stop(fn) is called when it closes. */
+/** A full-window game: an overlay with controls in its header. It closes when another tab or document comes to the front.
+    Everything given to layer.stop(fn) is called when it closes; layer.loop(fn) is a loop() that ends with it, layer.wake() starts sleeping loops again. */
 export function gameLayer({ title, className = "", controls = [], onKey, help }) {
-  const stops = [];
-  const layer = overlay({ title, className: `play ${className}`, onKey, onClose: () => { layer.closed = true; stops.forEach((stop) => stop()); } });
+  const stops = [], loops = [], { tab, doc } = app;
+  const layer = overlay({ title, className: `play ${className}`, onKey, onClose: () => { layer.closed = true; stops.forEach((stop) => stop()); emit("play-close"); } });
   layer.stop = (fn) => stops.push(fn);
+  layer.loop = (fn) => { const stop = loop(fn); loops.push(stop); stops.push(stop); };
+  layer.wake = () => { for (const { wake } of loops) wake(); };
+  stops.push(on("tab-change", (now) => { if (now.tab !== tab) layer.close(); }), on("doc-close", (gone) => { if (gone.doc === doc) layer.close(); }));
   layer.listen = (target, name, fn, options) => { target.addEventListener(name, fn, options); stops.push(() => target.removeEventListener(name, fn, options)); };
   layer.bar = el("div", { className: "play-bar" }, ...controls);
   layer.node.querySelector("header > .icon").before(layer.bar);
-  if (help) layer.root.append(el("p", { className: "play-help", textContent: help }));
+  let hint = null;
+  /** Shows a line of help at the bottom for some seconds, or takes it away. */
+  layer.help = (text, className = "") => { hint?.remove(); hint = text ? el("p", { className: `play-help ${className}`, textContent: text }) : null; if (hint) layer.root.append(hint); };
+  layer.help(help);
   return layer;
 }
 export const button = (label, onclick, props = {}) => el("button", { className: "button", type: "button", textContent: label, onclick: (e) => { onclick(e); if (!props.keep) e.currentTarget?.closest(".overlay")?.querySelector(".overlay-root")?.focus({ preventScroll: true }); }, title: props.title });
@@ -57,6 +70,7 @@ export function fullCanvas(layer, onResize) {
     canvas.height = Math.round(canvas.h * k);
     canvas.k = k;
     onResize?.(canvas.w, canvas.h);
+    layer.wake(); // a canvas is empty after its size has changed
   };
   const watch = new ResizeObserver(size);
   watch.observe(layer.root);
@@ -98,7 +112,9 @@ export function inkOf(canvas) {
   const out = el("canvas", { width: canvas.width, height: canvas.height });
   const source = canvas.getContext("2d", { willReadFrequently: true }), pen = out.getContext("2d");
   const image = source.getImageData(0, 0, canvas.width, canvas.height), { data } = image;
+  const whole = new Uint32Array(data.buffer);
   for (let i = 0; i < data.length; i += 4) {
+    if (whole[i >> 2] === 0xffffffff) { whole[i >> 2] = 0; continue; } // most of a page is white
     const alpha = 255 - Math.min(data[i], data[i + 1], data[i + 2]);
     if (alpha) for (let k = 0; k < 3; k++) data[i + k] = 255 - ((255 - data[i + k]) * 255) / alpha;
     data[i + 3] = alpha;
@@ -160,8 +176,9 @@ export function sentences(doc, { min = 40, max = 180, limit = 4000 } = {}) {
 /** Waits until enough text is known. Says so and returns false if the document has none. */
 export async function needText(enough, doc = app.doc) {
   if (!enough(doc)) await Promise.race([doc.index.ready, new Promise((done) => setTimeout(done, 6000))]);
+  if (!stillHere(doc)) return false;
   if (enough(doc)) return true;
-  toast("There is not enough text in this document for that. A scan needs text recognition first.");
+  toast("There is not enough text in this file for that. A scan needs text recognition first.");
   return false;
 }
 
@@ -185,6 +202,10 @@ export function openGl(canvas, options) {
   const gl = canvas.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: "high-performance", ...options });
   if (!gl) toast("This needs 3D graphics, which are not available here.");
   return gl;
+}
+/** Closes a 3D window when the graphics card takes its memory back (after sleep, or when a driver restarts). */
+export function closeWhenLost(layer, canvas) {
+  layer.listen(canvas, "webglcontextlost", () => { layer.close(); toast("The 3D graphics stopped. Open it again to go on."); });
 }
 export const perspective = (fov, aspect, near, far) => { const f = 1 / Math.tan(fov / 2); return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]; };
 export const multiply = (a, b) => { const out = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return out; };

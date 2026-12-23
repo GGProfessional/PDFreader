@@ -4,7 +4,10 @@
  */
 import { app, openFile, saveSession } from "./docs.js";
 import { on } from "./bus.js";
-import { db, flush, prefs } from "./store.js";
+import { debounce } from "./dom.js";
+import { forgetLook } from "./last-look.js";
+import { db, flush, onFlush, prefs } from "./store.js";
+import { toast } from "./ui.js";
 
 export const desktop = window.folioDesktop ?? null;
 
@@ -23,7 +26,8 @@ const COPY_LIMIT = 60e6;
 /** Remembers how to open a document again. Called for every opened document. */
 async function rememberFile(doc) {
   const token = await tokenOf(doc.source);
-  if (!token && doc.size <= COPY_LIMIT) await db.set("copies", doc.id, await doc.bytes());
+  const bare = doc.locked && doc.password === undefined; // the unlocked form of a locked file must not reach the disk by itself
+  if (!token && !bare && doc.size <= COPY_LIMIT) await db.set("copies", doc.id, await doc.bytes());
   await db.set("files", doc.id, { token, name: doc.name, size: doc.size });
 }
 on("doc-ready", ({ doc }) => rememberFile(doc).catch((error) => console.warn("The file is not remembered:", error)));
@@ -44,17 +48,25 @@ export async function reopen(id, options) {
 export async function forgetFile(id) {
   const file = await db.get("files", id);
   if (file?.token) desktop?.forget(file.token);
-  await Promise.all(["files", "copies", "index"].map((space) => db.delete(space, id)));
+  if (file) await forgetLook(file);
+  await Promise.all(["files", "copies", "index", "scan"].map((space) => db.delete(space, id)));
 }
 
 on("session", (tabs) => { if (started) prefs.set("session", tabs); }); // not while the last session is still coming back
-for (const name of ["tabs-change", "page-change"]) on(name, () => { if (started) saveSession(); });
+on("tabs-change", () => { if (started) saveSession(); });
+on("page-change", debounce(() => { if (started) saveSession(); }, 400)); // not on every page while scrolling; the app also saves when it closes
 let started = false;
 /** Opens the tabs of the last time. */
 async function restoreSession() {
   const tabs = prefs.get("session", []);
-  if (prefs.get("restore-tabs", true)) for (const [i, { id }] of tabs.slice(0, 12).entries()) await reopen(id, { background: i > 0, quiet: true }).catch(() => null);
+  // If the last start never got to the end of this, one of the files makes the reader hang or stop. It must not do so at every start.
+  if (prefs.get("restoring", false)) { prefs.set("restoring", false); if (tabs.length) toast("The tabs of the last time were not opened, because the app stopped while it was opening them.", { ms: 9000 }); return; }
+  if (!prefs.get("restore-tabs", true) || !tabs.length) return;
+  prefs.set("restoring", true);
+  for (const [i, tab] of tabs.slice(0, 12).entries()) if (tab?.id) await reopen(tab.id, { background: i > 0, quiet: true }).catch(() => null);
+  setTimeout(() => prefs.set("restoring", false), 4000);
 }
+onFlush(() => { if (prefs.get("restoring", false)) prefs.set("restoring", false); }); // closed in the normal way
 export async function start() {
   if (desktop) {
     desktop.onFlush(async () => { saveSession(); await flush(); });

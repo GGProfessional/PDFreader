@@ -6,7 +6,7 @@ import { columns, jump, searchFor, toCsv } from "./common.js";
 const SECTIONS = [["summary", "Summary"], ["ask", "Ask"], ["terms", "Key terms"], ["quiz", "Quiz"], ["cards", "Flashcards"], ["facts", "Facts"], ["stats", "Statistics"], ["word", "Word"]];
 const nav = el("nav", { className: "study-nav", "aria-label": "Study tools" });
 const content = el("div", { className: "study-body" });
-let current = prefs.get("study-section", "summary"), shownFor = null, ticket = 0;
+let current = SECTIONS.some(([id]) => id === prefs.get("study-section")) ? prefs.get("study-section") : "summary", shownFor = null, ticket = 0;
 
 export function mount(root) { root.append(nav, content); }
 export function show() { if (shownFor !== `${app.doc?.id}/${current}`) draw(); }
@@ -36,18 +36,20 @@ async function draw(argument) {
 
 const sections = {
   async summary(root, doc) {
-    let count = prefs.get("study-length", 6), text = "";
+    let count = Math.min(25, Math.max(2, Number(prefs.get("study-length", 6)) || 6)), text = "";
     const out = el("ol", { className: "study-summary" });
     const slider = el("input", { type: "range", min: 2, max: 25, value: count, "aria-label": "Length of the summary" });
-    const range = el("input", { type: "text", placeholder: `all ${doc.pages}`, "aria-label": "Pages to summarise, for example 5-20" });
+    const range = el("input", { type: "text", placeholder: `all ${doc.pages}`, "aria-label": "Pages to summarize, for example 5-20" });
     const label = el("output");
     const error = el("p", { className: "error" });
+    const under = el("div", { className: "row study-wrap" }, el("button", { className: "button", textContent: "Copy", onclick: () => copyText(text) }), el("button", { className: "button", textContent: "Add to notes", onclick: () => emit("note-add", { text: `Summary of ${doc.baseName}\n\n${text}`, doc, page: 1 }) }));
     const run = async () => {
       const pages = range.value.trim() ? parsePages(range.value, doc.pages) : null;
       error.textContent = range.value.trim() && !pages ? `Enter pages between 1 and ${doc.pages}, such as 1-5, 8.` : "";
       if (error.textContent) return;
-      label.textContent = plural(count, "sentence");
       const { sentences } = await engine(doc, "summary", { count, pages });
+      label.textContent = plural(sentences.length, "sentence"); // a short file may have fewer than asked for
+      for (const node of under.children) node.disabled = !sentences.length;
       text = sentences.map((s) => s.text).join(" ");
       out.replaceChildren(...sentences.map((s) => el("li", {}, el("button", { title: "Show this sentence in the file", onclick: () => jump(s, doc) }, s.text, " ", el("small", { textContent: `p. ${s.page}` })))));
       if (!sentences.length) out.replaceChildren(el("li", {}, "There are no full sentences on these pages."));
@@ -55,8 +57,7 @@ const sections = {
     const later = debounce(() => run().catch(failed), 120);
     slider.oninput = () => { count = Number(slider.value); prefs.set("study-length", count); label.textContent = plural(count, "sentence"); later(); };
     range.oninput = debounce(() => run().catch(failed), 350);
-    root.append(el("label", { className: "study-control" }, el("span", { textContent: "Length" }), slider, label), el("label", { className: "study-control" }, el("span", { textContent: "Pages" }), range), error, out,
-      el("div", { className: "row study-wrap" }, el("button", { className: "button", textContent: "Copy", onclick: () => copyText(text) }), el("button", { className: "button", textContent: "Add to notes", onclick: () => emit("note-add", { text: `Summary of ${doc.baseName}\n\n${text}`, doc, page: 1 }) })),
+    root.append(el("label", { className: "study-control" }, el("span", { textContent: "Length" }), slider, label), el("label", { className: "study-control" }, el("span", { textContent: "Pages" }), range), error, out, under,
       el("p", { className: "note", textContent: "These are the file's own sentences, chosen because their words matter most in it. Click one to see it in place." }));
     await run();
   },
@@ -88,7 +89,7 @@ const sections = {
 
   async quiz(root, doc) {
     let questions = [], at = 0, score = 0;
-    const best = doc.saved.data.study?.quizBest;
+    const kept = doc.saved.data.study?.quizBest, best = Number.isInteger(kept) && kept >= 0 && kept <= 100 ? kept : undefined;
     const begin = async () => {
       questions = await engine(doc, "quiz", { count: 10 });
       at = score = 0;
@@ -116,7 +117,8 @@ const sections = {
     };
     const finish = () => {
       root.onkeydown = null;
-      const data = (doc.saved.data.study ??= {});
+      const data = doc.saved.data.study = doc.saved.data.study && typeof doc.saved.data.study === "object" ? doc.saved.data.study : {};
+      if (!(data.quizBest <= 100)) delete data.quizBest;
       const share = Math.round((score / questions.length) * 100);
       if (!(data.quizBest >= share)) { data.quizBest = share; doc.changed("data"); }
       root.replaceChildren(el("h3", { textContent: `${score} of ${questions.length} right` }), el("p", { textContent: score === questions.length ? "Every single one. Well done." : `Your best in this file: ${data.quizBest}%` }), el("button", { className: "button primary", textContent: "New questions", onclick: () => begin().catch(failed) }));
@@ -128,7 +130,7 @@ const sections = {
 
   async facts(root, doc) {
     const [facts, short] = await Promise.all([engine(doc, "facts"), engine(doc, "acronyms")]);
-    const KINDS = [["date", "Dates"], ["money", "Money"], ["email", "E-mail addresses"], ["link", "Web addresses"], ["phone", "Phone numbers"], ["doi", "DOIs"], ["citation", "Citations"]];
+    const KINDS = [["date", "Dates"], ["money", "Money"], ["email", "Email addresses"], ["link", "Web addresses"], ["phone", "Phone numbers"], ["doi", "DOIs"], ["citation", "Citations"]];
     const rows = [["Kind", "Text", "Times", "First page"], ...short.map((s) => ["Abbreviation", s.long ? `${s.short}: ${s.long}` : s.short, s.count ?? 1, s.page]), ...KINDS.flatMap(([kind, label]) => facts[kind].map((f) => [label, f.text, f.count, f.page]))];
     if (rows.length === 1) return root.append(emptyNote("Nothing found", "No abbreviations, dates, amounts, addresses or citations were found in this file."));
     const group = (label, items, line) => items.length > 0 && el("details", { open: true }, el("summary", {}, label, " ", el("small", { textContent: items.length }), el("button", { className: "study-link", textContent: "Copy", "aria-label": `Copy: ${label}`, onclick: (e) => { e.preventDefault(); copyText(items.map((item) => (item.short ? `${item.short}\t${item.long}` : item.text)).join("\n")); } })),
@@ -142,7 +144,7 @@ const sections = {
     const time = s.minutes < 1 ? "Less than a minute" : s.minutes < 90 ? `${Math.round(s.minutes)} min` : `${Math.floor(s.minutes / 60)} h ${Math.round(s.minutes % 60)} min`;
     const level = s.ease === null ? null : s.ease >= 80 ? "Easy" : s.ease >= 60 ? "Plain English" : s.ease >= 45 ? "Fairly hard" : s.ease >= 30 ? "Hard" : "Very hard";
     const line = (label, value, hint) => [el("dt", {}, label, hint && el("small", { textContent: hint })), el("dd", { textContent: value })];
-    root.append(el("dl", { className: "study-numbers" }, ...line("Words", s.words.toLocaleString("en")), ...line("Reading time", time, "At 238 words a minute"), ...line("Sentences", s.sentences.toLocaleString("en")), ...line("Different words", s.unique.toLocaleString("en")), ...line("Words in a sentence", s.perSentence.toFixed(1)), ...line("Letters in a word", s.letters.toFixed(1)),
+    root.append(el("dl", { className: "study-numbers" }, ...line("Words", s.words.toLocaleString("en")), ...line("Reading time", time, "At 238 words a minute"), ...line("Sentences", s.sentences.toLocaleString("en")), ...line("Different words", s.unique.toLocaleString("en")), ...(s.sentences ? line("Words in a sentence", s.perSentence.toFixed(1)) : []), ...line("Letters in a word", s.letters.toFixed(1)),
       ...(level ? line("Readability", level, `Flesch score ${Math.round(s.ease)}. Higher is easier`) : [])));
     if (doc.pages > 1) root.append(el("h3", { textContent: "Words on each page" }), columns(s.perPage, { label: "Click a column to go to the page.", unit: "words", onpick: (page) => app.view.goTo(page) }));
     if (s.longest.length) root.append(el("h3", { textContent: "Longest words" }), el("div", { className: "study-chips" }, ...s.longest.map((w) => el("button", { textContent: w, onclick: () => searchFor(w) }))));

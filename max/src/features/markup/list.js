@@ -5,7 +5,7 @@ import { bounds, byId, live, remove, safeColor, showLive, summary, TYPES } from 
 let root = null, list, count, limit = 200;
 const filter = { text: "", type: "", color: "", tag: "" };
 const select = (label, key) => { const node = el("select", { "aria-label": label }); node.onchange = () => { filter[key] = node.value; limit = 200; draw(); }; return node; };
-const byType = select("Kind", "type"), byColor = select("Colour", "color"), byTag = select("Tag", "tag"), search = el("input", { type: "search", placeholder: "Filter by text or comment", "aria-label": "Filter by text or comment" });
+const byType = select("Kind", "type"), byColor = select("Color", "color"), byTag = select("Tag", "tag"), search = el("input", { type: "search", placeholder: "Filter by text or comment", "aria-label": "Filter by text or comment" });
 search.oninput = () => { filter.text = search.value; limit = 200; draw(); };
 
 export function mount(node) {
@@ -31,7 +31,7 @@ export function draw() {
   const tags = unique(all.flatMap((a) => a.tags ?? [])).sort(), colors = unique(all.filter((a) => COLOR_WORDS[a.color] || a.color).map((a) => a.color)), types = unique(all.map((a) => a.type));
   if (!types.includes(filter.type)) filter.type = ""; if (!colors.includes(filter.color)) filter.color = ""; if (!tags.includes(filter.tag)) filter.tag = "";
   options(byType, "Every kind", types.map((type) => [type, TYPES[type] ?? type]), filter.type);
-  options(byColor, "Every colour", colors.map((color) => [color, COLOR_WORDS[color] ?? color]), filter.color);
+  options(byColor, "Every color", colors.map((color) => [color, COLOR_WORDS[color] ?? color]), filter.color);
   options(byTag, "Every tag", tags.map((tag) => [tag, `#${tag}`]), filter.tag);
   root.firstChild.hidden = !all.length;
   const shown = matching(doc), nodes = [];
@@ -73,7 +73,7 @@ export function toMarkdown(doc) {
   let page = 0;
   for (const row of rows(doc)) {
     if (row.page !== page) { page = row.page; out.push(`## Page ${page}`); }
-    const tags = row.tags.map((tag) => ` #${tag.replace(/\s+/g, "-")}`).join("");
+    const tags = row.tags.map((tag) => ` #${plain(tag.replace(/\s+/g, "-"))}`).join("");
     if (row.kind === "Highlight" && row.text) out.push(`> ${plain(oneLine(row.text))}${row.comment || !tags ? "" : `\n\n${tags.trim()}`}`); else out.push(`**${row.kind}**${row.text ? `: ${plain(oneLine(row.text))}` : ""}${row.comment ? "" : tags}`);
     if (row.comment) out.push(plain(row.comment).replace(/\n/g, "  \n") + tags);
   }
@@ -81,7 +81,7 @@ export function toMarkdown(doc) {
 }
 /** Spreadsheets run cells that start with = + - @ as formulas, so those get an apostrophe in front. */
 const cell = (value) => { const text = String(value), safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text; return /[",;\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe; };
-export const toCsv = (doc) => `\ufeff${[["Page", "Kind", "Colour", "Text", "Comment", "Tags", "Created"], ...rows(doc).map((r) => [r.page, r.kind, r.color, r.text, r.comment, r.tags.join("; "), r.created])].map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+export const toCsv = (doc) => `\ufeff${[["Page", "Kind", "Color", "Text", "Comment", "Tags", "Created"], ...rows(doc).map((r) => [r.page, r.kind, r.color, r.text, r.comment, r.tags.join("; "), r.created])].map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
 export function toHtml(doc) {
   const page = document.implementation.createHTMLDocument(`Annotations in ${doc.baseName}`), add = (parent, tag, text, style) => { const node = page.createElement(tag); if (text) node.textContent = text; if (style) node.setAttribute("style", style); parent.append(node); return node; };
   const meta = page.createElement("meta");

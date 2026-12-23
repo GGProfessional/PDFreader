@@ -1,5 +1,5 @@
 /* The library: the first thing the person sees. */
-import { $, app, db, debounce, el, formatSize, icon, iconButton, on, plural, prefs, runCommand } from "../../core/api.js";
+import { $, app, db, debounce, el, formatSize, icon, iconButton, on, plural, prefs, runCommand, toast } from "../../core/api.js";
 import { collectionMenu, documentMenu, newCollection, openWorkspace, organise, remove, saveWorkspace, setFinished, toggleFavorite, workspaceMenu } from "./actions.js";
 import { changed, lists, loaded, nameOf, openDocument, progressOf, records, statusOf, tagsInUse } from "./records.js";
 import { days, formatTime, secondsOf, streak, today, trackerLoaded } from "./tracker.js";
@@ -57,7 +57,7 @@ function drawNav() {
     el("button", { type: "button", onclick: () => runCommand("panel-notes") }, icon("note"), el("span", { textContent: "Notes" })),
     el("button", { type: "button", onclick: () => runCommand("library-backup") }, icon("save"), el("span", { textContent: "Back up everything" })),
     el("button", { type: "button", onclick: () => runCommand("library-restore") }, icon("undo"), el("span", { textContent: "Restore a backup" })),
-    el("button", { type: "button", onclick: () => runCommand("library-import-folio") }, icon("library-import"), el("span", { textContent: "Import from Folio" })));
+    el("button", { type: "button", onclick: () => runCommand("library-import-folio") }, icon("library-import"), el("span", { textContent: "Bring your things from Folio" })));
 }
 const openButton = (big) => {
   const node = el("button", { type: "button", className: `library-open${big ? " big" : ""}`, onclick: () => runCommand("open") }, el("strong", {}, el("span", { textContent: "Open a PDF" })), el("small", { textContent: big ? "Drop files anywhere in this window, or click to choose them" : "Drop files here, or click to choose" }));
@@ -73,8 +73,8 @@ function matching() {
   const list = [...records.values()].filter((record) => (section === "all" || (section === "favorites" ? record.favorite : section === "collection" ? record.collections.includes(value) : section === "tag" ? record.tags.includes(value) : statusOf(record) === section))
     && words.every((word) => (word[0] === "#" ? record.tags.some((tag) => tag.toLowerCase().startsWith(word.slice(1))) : `${record.title} ${record.name} ${record.info.title ?? ""} ${record.info.author ?? ""} ${record.tags.join(" ")} ${record.collections.join(" ")}`.toLowerCase().includes(word))));
   const times = state.sort === "time" ? timeOf() : null;
-  const by = { opened: (a, b) => b.opened - a.opened, added: (a, b) => b.added - a.added, name: (a, b) => nameOf(a).localeCompare(nameOf(b), "en", { numeric: true }), progress: (a, b) => progressOf(b) - progressOf(a), time: (a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0), size: (a, b) => b.size - a.size, pages: (a, b) => b.pages - a.pages }[state.sort];
-  return list.sort(by);
+  const by = { opened: (a, b) => b.opened - a.opened, added: (a, b) => b.added - a.added, name: (a, b) => nameOf(a).localeCompare(nameOf(b), "en", { numeric: true }), progress: (a, b) => progressOf(b) - progressOf(a), time: (a, b) => (times.get(b.id) ?? 0) - (times.get(a.id) ?? 0), size: (a, b) => b.size - a.size, pages: (a, b) => b.pages - a.pages };
+  return list.sort(Object.hasOwn(by, state.sort) ? by[state.sort] : by.opened);
 }
 function pick(record, event, list) {
   const { selected } = state;
@@ -97,28 +97,42 @@ function card(record, list) {
   if (state.selecting) node.prepend(el("i", { className: "library-tick" }, on && icon("check")));
   return node;
 }
-let listBox = null, bulk = null;
-function drawList() {
+const MOST = 20;
+/** Drawing again replaces the buttons. Whoever works with the keyboard stays where they were. */
+function keepingFocus(draw) {
+  const at = document.activeElement, home = $("home-screen");
+  if (!home.contains(at)) return draw();
+  const boxOf = (card) => card?.querySelector(".library-cover")?.dataset.id, card = at.closest(".library-card"), id = boxOf(card), place = card && [...card.querySelectorAll("button")].indexOf(at), text = at.textContent, label = at.getAttribute("aria-label");
+  draw();
+  if (home.contains(at)) return;
+  const next = card ? [...home.querySelectorAll(".library-card")].find((other) => boxOf(other) === id)?.querySelectorAll("button")[place] : at.id ? $(at.id) : [...home.querySelectorAll("button, select")].find((other) => other.textContent === text && other.getAttribute("aria-label") === label);
+  next?.focus({ preventScroll: true });
+  if (next?.type === "search") next.setSelectionRange(next.value.length, next.value.length);
+}
+let listBox = null, bulk = null, selectButton = null;
+const drawList = () => keepingFocus(paintList);
+function paintList() {
   if (!listBox) return;
   const list = matching(), chosen = [...state.selected].map((id) => records.get(id)).filter(Boolean);
   listBox.className = state.list ? "library-rows" : "library-grid";
   const nothing = state.query ? ["Nothing found", "No name, author or tag matches that."] : { favorites: ["No favorites yet", "Use the star on a PDF to keep it here."], reading: ["Nothing in progress", "PDFs you have started appear here."], unread: ["Nothing waiting", "PDFs you have opened but not read appear here."], finished: ["Nothing finished yet", "A PDF moves here when you have read its last page."], collection: ["This collection is empty", "Choose “Tags and collections” in the menu of a PDF to add it."] }[state.section] ?? ["Nothing here", ""];
   listBox.replaceChildren(...(list.length ? list.map((record) => card(record, list)) : [el("li", { className: "empty" }, el("strong", { textContent: nothing[0] }), el("p", { textContent: nothing[1] }))]));
   bulk.hidden = !state.selecting;
+  selectButton.setAttribute("aria-pressed", state.selecting);
   if (!state.selecting) return;
   const act = (label, action, danger) => el("button", { type: "button", className: danger ? "button library-danger" : "button", disabled: !chosen.length, textContent: label, onclick: action });
   const end = () => { state.selecting = false; state.selected.clear(); draw(); };
   bulk.replaceChildren(el("b", { textContent: chosen.length ? `${chosen.length} selected` : "Select PDFs" }), el("button", { type: "button", className: "button", textContent: "All", onclick: () => { list.forEach((record) => state.selected.add(record.id)); drawList(); } }),
-    act("Open", async () => { end(); for (const record of chosen.slice(0, 20)) await openDocument(record.id); }), act("Favorite", () => { const on = !chosen.every((r) => r.favorite); for (const record of chosen) { record.favorite = on; changed(record); } }),
+    act("Open", async () => { if (chosen.length > MOST) return toast(`That is a lot of tabs. Choose up to ${MOST} PDFs to open together.`); end(); await openWorkspace({ tabs: chosen.map(({ id, name }) => ({ id, name })) }); }), act("Favorite", () => { const on = !chosen.every((r) => r.favorite); for (const record of chosen) { record.favorite = on; changed(record); } }),
     act("Tags and collections", () => organise(chosen)), act("Finished", () => setFinished(chosen, !chosen.every((r) => r.finished))), act("Remove", async () => { if (await remove(chosen.map((r) => r.id))) end(); }, true), el("button", { type: "button", className: "button", textContent: "Done", onclick: end }));
 }
 function drawLibrary() {
   if (!records.size) {
     listBox = null;
     return main.replaceChildren(el("div", { className: "library-welcome" }, openButton(true), el("div", { className: "library-ways" },
-      el("button", { type: "button", onclick: () => runCommand("library-import-folio") }, icon("library-import"), el("span", {}, el("b", { textContent: "Bring your things from Folio" }), el("small", { textContent: "Notes, highlights and bookmarks from the clean version" }))),
+      el("button", { type: "button", onclick: () => runCommand("library-import-folio") }, icon("library-import"), el("span", {}, el("b", { textContent: "Bring your things from Folio" }), el("small", { textContent: "Notes, highlights and bookmarks from the simple version" }))),
       el("button", { type: "button", onclick: () => runCommand("library-restore") }, icon("undo"), el("span", {}, el("b", { textContent: "Restore a backup" }), el("small", { textContent: "From this app, on this or another computer" }))),
-      el("button", { type: "button", onclick: () => runCommand("palette") }, icon("command"), el("span", {}, el("b", { textContent: "See everything it can do" }), el("small", { textContent: "Ctrl+K finds every command" }))))
+      el("button", { type: "button", onclick: () => runCommand("guide-browse") }, icon("command"), el("span", {}, el("b", { textContent: "See everything it can do" }), el("small", { textContent: "A list of all features, with a button to try each one" }))))
     , el("p", { className: "note", textContent: "Everything stays on this computer. Nothing is uploaded." })));
   }
   const going = [...records.values()].filter((r) => statusOf(r) === "reading").sort((a, b) => b.opened - a.opened).slice(0, 4);
@@ -126,11 +140,12 @@ function drawLibrary() {
   const sort = el("select", { "aria-label": "Sort by", onchange: (e) => { state.sort = e.target.value; prefs.set("library-sort", state.sort); drawList(); } }, ...SORTS.map(([value, label]) => el("option", { value, textContent: label, selected: value === state.sort })));
   const view = iconButton(state.list ? "library-grid" : "list", state.list ? "Show as pictures" : "Show as a list", () => { state.list = !state.list; prefs.set("library-list", state.list); draw(); });
   listBox = el("ul");
+  selectButton = el("button", { type: "button", className: "button", textContent: "Select", onclick: () => { state.selecting = !state.selecting; state.selected.clear(); drawList(); } });
   bulk = el("div", { className: "library-bulk", role: "toolbar", "aria-label": "Selected PDFs", hidden: true });
   const title = state.section === "collection" || state.section === "tag" ? state.value : SECTIONS.find(([id]) => id === state.section)[1];
   main.replaceChildren(...(state.section === "all" ? [el("div", { className: "library-top-row" }, openButton(false), todayTile())] : []),
     ...(state.section === "all" && going.length && !state.query ? [el("h2", { textContent: "Continue reading" }), el("div", { className: "library-going" }, ...going.map((record) => el("button", { type: "button", title: record.name, onclick: () => openDocument(record.id) }, coverOf(record), el("span", {}, el("b", { textContent: nameOf(record) }), el("small", { textContent: `${placeText(record)}, ${ago(record.opened)}` }), progress(record)))))] : []),
-    el("div", { className: "library-bar" }, el("h2", { textContent: title }), search, sort, view, el("button", { type: "button", className: "button", "aria-pressed": state.selecting, textContent: "Select", onclick: () => { state.selecting = !state.selecting; state.selected.clear(); drawList(); } })), bulk, listBox);
+    el("div", { className: "library-bar" }, el("h2", { textContent: title }), search, sort, view, selectButton), bulk, listBox);
   drawList();
 }
 function drawWorkspaces() {
@@ -139,11 +154,10 @@ function drawWorkspaces() {
     lists.workspaces.length ? el("ul", { className: "library-workspaces" }, ...lists.workspaces.map((workspace) => el("li", {}, el("button", { type: "button", onclick: () => openWorkspace(workspace) }, icon("library-stack"), el("span", {}, el("b", { textContent: workspace.name }), el("small", { textContent: workspace.tabs.map((tab) => `${records.has(tab.id) ? nameOf(records.get(tab.id)) : tab.name.replace(/\.pdf$/i, "")} (page ${tab.page})`).join(", ") }))), iconButton("more", `More for ${workspace.name}`, (e) => workspaceMenu(e.currentTarget, workspace)))))
       : el("div", { className: "empty" }, el("strong", { textContent: "No workspaces yet" }), el("p", { textContent: "Open the PDFs you use together, then choose “Save workspace” in Ctrl+K." })));
 }
-export function draw() {
-  const focus = document.activeElement?.id === "library-search";
+export const draw = () => keepingFocus(paint);
+function paint() {
   drawNav();
   if (state.section === "stats") renderStats(main); else if (state.section === "workspaces") drawWorkspaces(); else drawLibrary();
-  if (focus) { const input = $("library-search"); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length); }
 }
 export const show = (section) => go(section);
 const visible = () => !app.tab;

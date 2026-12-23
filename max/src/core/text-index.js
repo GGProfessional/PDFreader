@@ -61,7 +61,7 @@ export class TextIndex {
     this.maps = new Array(count).fill(null); // position in fold -> position in raw
     this.done = 0;
     this.waiting = new Map();
-    this.ready = new Promise((resolve) => { this.finish = resolve; });
+    this.ready = new Promise((resolve, reject) => { this.finish = resolve; this.fail = reject; }); // fails if the file closes first
   }
   set(n, raw) {
     if (this.pages[n - 1] === null) this.done++;

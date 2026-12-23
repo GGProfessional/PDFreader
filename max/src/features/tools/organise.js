@@ -1,6 +1,6 @@
 /* The page organiser: every page as a small picture that can be moved, turned, copied, removed or added. */
 import { app, clamp, confirmBox, el, icon, loadPdf, openMenu, overlay, plural, renderPage, showTab, toast, uid, working } from "../../core/api.js";
-import { blank, blobBytes, copyInto, edit, finish, openForEdit, pickPdfs, setPages, twin } from "./engine.js";
+import { blank, blobBytes, copyInto, edit, finish, openForEdit, pickPdfs, problem, setPages, twin } from "./engine.js";
 
 export async function organise() {
   const { doc, view } = app;
@@ -15,7 +15,7 @@ export async function organise() {
   const nodes = new Map(); // key -> element
   const wanted = new Set();
 
-  const layer = overlay({ title: `Organise pages: ${doc.baseName}`, className: "tools-organise", onClose: () => { observer.disconnect(); for (const source of extra) source.drawing.pdf.destroy(); }, onKey: (e) => key(e) });
+  const layer = overlay({ title: `Organize pages: ${doc.baseName}`, className: "tools-organise", onClose: () => { observer.disconnect(); for (const source of extra) source.drawing.pdf.destroy(); }, onKey: (e) => key(e) });
   const grid = el("div", { className: "tools-grid", role: "listbox", "aria-multiselectable": "true", "aria-label": "Pages", tabIndex: 0 });
   const line = el("i", { className: "tools-drop", hidden: true });
   const info = el("span", { className: "note", role: "status" });
@@ -25,7 +25,7 @@ export async function organise() {
     add: button("plus", "Insert", () => openMenu(bar.add, [["Empty page", insertBlank], ["Pages of another PDF", insertFile]])), select: button("check", "Select", () => openMenu(bar.select, [["All", () => choose(() => true)], ["None", () => choose(() => false)], ["Odd pages", () => choose((_, i) => i % 2 === 0)], ["Even pages", () => choose((_, i) => i % 2 === 1)], ["The others", () => choose((entry) => !picked.has(entry.key))]])),
     undo: button("undo", "Undo", () => step(past, future), { hint: "Undo (Ctrl+Z)" }), redo: button("redo", "Redo", () => step(future, past), { hint: "Redo (Ctrl+Y)" }),
   };
-  const done = el("button", { className: "button primary", textContent: "Make the new PDF", onclick: () => apply(entries, "organised") });
+  const done = el("button", { className: "button primary", textContent: "Make the new PDF", onclick: () => apply(entries, "organized") });
   layer.root.append(el("div", { className: "tools-bar" }, ...Object.values(bar), info, done), grid);
 
   const observer = new IntersectionObserver((list) => { for (const { target, isIntersecting } of list) isIntersecting ? wanted.add(target.entry) : wanted.delete(target.entry); pump(); }, { root: grid, rootMargin: "300px 0px" });
@@ -134,6 +134,7 @@ export async function organise() {
       signal.throwIfAborted();
       const result = list.map((entry) => {
         let page = !entry.source ? blank(pdf, lib, entry.width, entry.height) : entry.source === main ? pages[entry.page - 1] : others.get(entry.source).get(entry.page);
+        if (!page) throw problem(`Page ${entry.page} is damaged and cannot be copied. Delete it here, then make the new PDF.`);
         if (used.has(page)) page = twin(pdf, lib, page);
         used.add(page);
         return [page, entry.turn];
@@ -142,7 +143,7 @@ export async function organise() {
       const before = result.map(([page]) => page.getRotation().angle);
       result.forEach(([page, by], i) => { if (by % 360) page.setRotation(lib.degrees((((before[i] + by) % 360) + 360) % 360)); });
       setPages(pdf, lib, result.map(([page]) => page));
-      return finish(work, suffix);
+      return finish(work, suffix, { signal });
     });
     if (tab) layer.close(), tab.view.focus();
   }

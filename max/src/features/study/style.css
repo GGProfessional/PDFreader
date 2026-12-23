@@ -34,13 +34,10 @@
 .study-answers { display: grid; gap: 14px; }
 .study-answers blockquote { margin: 0; padding: 0 0 12px; border-bottom: 1px solid var(--line); line-height: 1.55; color: var(--mute); }
 .study-answers blockquote:last-child { border: 0; }
-.study-answers mark { color: var(--ink); padding: 1px 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.study-answers mark { padding: 1px 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .study-link { padding: 4px 0; color: var(--mute); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .study-link:hover { color: var(--ink); }
 .study-progress { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
-.study-progress progress { appearance: none; border: 0; }
-.study-progress progress::-webkit-progress-bar { background: var(--press); border-radius: 3px; }
-.study-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 .study-question { font-size: 16.5px; line-height: 1.6; }
 .study-gap { white-space: pre; padding: 0 3px; border-bottom: 2px solid var(--ink); }
 .study-gap.shown { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 4px; }
@@ -86,7 +83,8 @@
 .study-turn { align-self: center; min-height: 44px; padding: 0 22px; }
 .study-turn kbd { color: inherit; opacity: .7; margin-left: 8px; }
 .study-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.study-grades button { position: relative; justify-self: stretch; min-height: 58px; display: grid; justify-items: center; align-content: center; }
+.study-grades button { position: relative; justify-self: stretch; min-height: 58px; display: grid; justify-items: center; align-content: center; background: var(--bar); border: 1px solid var(--line); }
+.study-grades button:hover { background: var(--bar); border-color: var(--mute); }
 .study-grades kbd { position: absolute; top: 5px; right: 9px; }
 .study-under { justify-content: center; flex-wrap: wrap; gap: 6px 18px; }
 .study-review > .button:not(.study-turn) { align-self: flex-start; }

@@ -1,6 +1,7 @@
-/* Every page of the document in one 3D space. All pages are drawn with one call from one large picture, so thousands are no problem. */
+/* Every page of the document in one 3D space. All pages are drawn with one call from one large picture, so thousands are no problem.
+   The picture fills in steps: first a sketch of every page from its text, then the real pages, the near ones first. When nothing moves, nothing is drawn. */
 import { app, clamp, el, found, iconButton, pageText, renderPage } from "../../core/api.js";
-import { button, cameraMatrix, cross, dot, ease, fullCanvas, gameLayer, loop, makeProgram, multiply, openGl, perspective, reduced, rgb, rng, theme, unit } from "./util.js";
+import { button, cameraMatrix, closeWhenLost, cross, dot, ease, fullCanvas, gameLayer, makeProgram, multiply, openGl, perspective, reduced, rgb, rng, stillHere, theme, unit } from "./util.js";
 
 const CARD_VERTEX = `
 in vec2 corner; in vec3 fromAt, fromRight, fromUp, toAt, toRight, toUp; in vec4 cell; in vec4 look;
@@ -14,19 +15,19 @@ void main() {
   float size = 1.0 + 0.10 * look.y + 0.14 * look.z;
   vec2 edge = corner * 1.16;
   vec3 at = center + (r * edge.x * card.x + u * edge.y * card.y) * size;
-  spot = edge; uv = cell.xy + (clamp(edge, -0.5, 0.5) * vec2(1.0, -1.0) + 0.5) * cell.zw;
+  spot = edge; uv = cell.xy + (edge * vec2(1.0, -1.0) + 0.5) * cell.zw; // runs over the edge, where the light around the page is drawn
   state = look.xyz; far = distance(eye, center);
   sheen = abs(dot(normalize(cross(r, u)), normalize(eye - center)));
   gl_Position = view * vec4(at, 1.0);
 }`;
 const CARD_FRAGMENT = `
 in vec2 uv, spot; in vec3 state; in float far, sheen; out vec4 color;
-uniform sampler2D atlas; uniform vec3 glow; uniform float searching, time;
+uniform sampler2D atlas; uniform vec3 glow; uniform float searching, pulse;
 void main() {
   vec2 out2 = abs(spot) - 0.5; float outside = max(out2.x, out2.y);
   float hit = state.y, fog = exp(-far * 0.012);
   if (outside > 0.0) {
-    float halo = pow(1.0 - clamp(outside / 0.08, 0.0, 1.0), 2.0) * max(hit * (0.75 + 0.25 * sin(time * 4.0)), state.z * 0.9);
+    float halo = pow(1.0 - clamp(outside / 0.08, 0.0, 1.0), 2.0) * max(hit * (0.75 + 0.25 * pulse), state.z * 0.9);
     if (halo < 0.02) discard;
     color = vec4(glow * halo, halo * 0.3) * fog; return;
   }
@@ -78,9 +79,10 @@ function layouts(count, wide) {
 export async function open() {
   const { doc, view } = app, count = doc.pages;
   const size = (await doc.pdf.getPage(1)).getViewport({ scale: 1 }), wide = clamp(size.width / size.height, 0.4, 2);
+  if (!stillHere(doc)) return;
   const plans = layouts(count, wide);
   let layout = "galaxy", picked = -1, hovered = -1;
-  const seg = el("div", { className: "seg" }, ...Object.entries(plans).map(([id, plan], i) => el("button", { type: "button", title: `${plan.name} (${i + 1})`, textContent: plan.name, dataset: { id }, onclick: () => { arrange(id); layer.root.focus(); } })));
+  const seg = el("div", { className: "seg" }, ...Object.entries(plans).map(([id, plan], i) => el("button", { type: "button", title: `${plan.name} (press ${i + 1})`, textContent: plan.name, dataset: { id }, onclick: () => { arrange(id); layer.root.focus(); } })));
   const search = el("input", { type: "search", placeholder: "Search: pages light up", "aria-label": "Search: pages with a match light up", value: found.query ?? "" });
   const total = el("span", { className: "play-count", "aria-live": "polite" });
   const layer = gameLayer({ title: "Page galaxy", className: "play-galaxy", controls: [seg, search, total, iconButton("left", "Previous page with a match", () => nextMatch(-1)), iconButton("right", "Next page with a match", () => nextMatch(1))],
@@ -96,18 +98,30 @@ export async function open() {
   layer.root.append(card);
   const canvas = fullCanvas(layer), gl = openGl(canvas, { alpha: false });
   if (!gl) return layer.close();
+  closeWhenLost(layer, canvas);
   const cards = makeProgram(gl, CARD_VERTEX, CARD_FRAGMENT), stars = makeProgram(gl, STAR_VERTEX, STAR_FRAGMENT);
 
   /* One large picture with a cell for every page. Its cells are as large as the number of pages allows. */
   const side = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE)), tall = 1 / wide;
   let across = 1;
   while (Math.floor(side / (Math.floor(side / across) * tall)) * across < count) across++;
-  const cw = Math.min(Math.floor(side / across), 512), ch = Math.floor(cw * tall);
+  const STEPS = 4, eights = (v) => Math.max(8, Math.floor(v / 8) * 8); // a cell can be halved three times without touching its neighbours
+  const cw = eights(Math.min(side / across, 512)), ch = eights(cw * tall);
   const cellOf = (i) => [(i % across) * cw, Math.floor(i / across) * ch];
   const atlas = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, atlas);
-  gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGB8, side, side);
+  gl.texStorage2D(gl.TEXTURE_2D, STEPS, gl.RGB8, side, side);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  /* One small canvas for each size of a cell, used again for every page. Only the cell of the page is sent to the graphics card, never the whole picture. */
+  const cells = Array.from({ length: STEPS }, (_, i) => { const cell = el("canvas", { width: cw >> i, height: ch >> i }), pen = cell.getContext("2d", { alpha: false, willReadFrequently: true }); pen.imageSmoothingQuality = "high"; return { cell, pen }; });
+  const sendCell = (i) => {
+    const [x, y] = cellOf(i);
+    gl.bindTexture(gl.TEXTURE_2D, atlas);
+    for (let step = 0; step < STEPS; step++) {
+      if (step) cells[step].pen.drawImage(cells[step - 1].cell, 0, 0, cw >> step, ch >> step);
+      gl.texSubImage2D(gl.TEXTURE_2D, step, x >> step, y >> step, gl.RGB, gl.UNSIGNED_BYTE, cells[step].cell);
+    }
+  };
 
   const attribute = (program, name, buffer, size, stride = 0, offset = 0, each = 1) => { const at = gl.getAttribLocation(program, name); if (at < 0) return; gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride, offset); gl.vertexAttribDivisor(at, each); };
   const buffer = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), use); return b; };
@@ -120,6 +134,9 @@ export async function open() {
   attribute(cards.program, "cell", buffer(Array.from({ length: count }, (_, i) => { const [x, y] = cellOf(i); return [(x + 1) / side, (y + 1) / side, (cw - 2) / side, (ch - 2) / side]; }).flat()), 4);
   const looks = new Float32Array(count * 4), random = rng(3); // drawn?, match, hover, delay
   for (let i = 0; i < count; i++) looks[i * 4 + 3] = random();
+  let dirtyFrom = count, dirtyTo = -1;
+  const fading = [];
+  const setLook = (i, part, value) => { if (looks[i * 4 + part] === value) return; looks[i * 4 + part] = value; dirtyFrom = Math.min(dirtyFrom, i); dirtyTo = Math.max(dirtyTo, i); };
   const looksBuffer = buffer(looks, gl.DYNAMIC_DRAW);
   attribute(cards.program, "look", looksBuffer, 4);
   const starArray = gl.createVertexArray();
@@ -128,12 +145,13 @@ export async function open() {
   attribute(stars.program, "star", buffer(starData.flat()), 4, 0, 0, 0);
 
   /* Camera and flights */
-  let eye = [0, 0, 5], yaw = 0, pitch = 0, flight = null, mixed = 1, facingFrom = 1, facingTo = 1, last = 0, spin = 0;
+  let eye = [0, 0, 5], yaw = 0, pitch = 0, flight = null, mixed = 1, facingFrom = 1, facingTo = 1, spin = 0, touched = 0, turning = 1, litAt = -10, clock = 0;
   const speed = [0, 0, 0];
+  const touch = () => { touched = clock; layer.wake(); };
   const direction = () => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
   const anglesTo = (d) => [Math.atan2(d[0], -d[2]), Math.asin(clamp(d[1], -1, 1))];
   const near = (a, b) => b + Math.round((a - b) / (2 * Math.PI)) * 2 * Math.PI;
-  const fly = (goal, look, seconds = 1.5) => { const [y, p] = anglesTo(unit(look.map((v, i) => v - goal[i]))); flight = { time: 0, seconds: reduced() ? 0.01 : seconds, from: [...eye, yaw, pitch], to: [...goal, near(yaw, y), clamp(p, -1.5, 1.5)] }; speed.fill(0); };
+  const fly = (goal, look, seconds = 1.5) => { const [y, p] = anglesTo(unit(look.map((v, i) => v - goal[i]))); flight = { time: 0, seconds: reduced() ? 0.01 : seconds, from: [...eye, yaw, pitch], to: [...goal, near(yaw, y), clamp(p, -1.5, 1.5)] }; speed.fill(0); touch(); };
   function arrange(id, first = false) {
     layout = id;
     const plan = plans[id], made = (plan.ready ??= plan.make());
@@ -157,13 +175,14 @@ export async function open() {
   };
   const spun = ([x, y, z]) => (layout === "galaxy" ? [x * Math.cos(spin) - z * Math.sin(spin), y, x * Math.sin(spin) + z * Math.cos(spin)] : [x, y, z]);
   function pick(i) {
-    if (picked >= 0) looks[picked * 4 + 2] = 0;
+    if (picked >= 0) setLook(picked, 2, 0);
     picked = i;
     card.hidden = i < 0;
+    touch();
     if (i < 0) return;
     const quote = el("p");
-    pageText(doc, i + 1).then((text) => { quote.textContent = text.replace(/\s+/g, " ").slice(0, 130); });
-    card.replaceChildren(el("strong", { textContent: `Page ${i + 1}` }), quote, button(`Open page ${i + 1}`, () => openPage(i)));
+    pageText(doc, i + 1).then((text) => { if (picked === i) quote.textContent = text.replace(/\s+/g, " ").slice(0, 130); });
+    card.replaceChildren(el("strong", { textContent: `Page ${i + 1}` }), quote, button(`Open page ${i + 1} (Enter)`, () => openPage(i)));
     sharpen(i);
   }
   function visit(i) {
@@ -176,26 +195,59 @@ export async function open() {
   }
   function openPage(i) { layer.close(); view.goTo(i + 1); }
 
-  /* Pages are drawn in the order of their distance, and the visited one again in full sharpness. */
-  let waiting = Array.from({ length: count }, (_, i) => i), busy = 0, fresh = false, close = null;
+  /* Step 1: a sketch of every page, made from the lengths of its lines. Some milliseconds for a hundred pages. */
+  let sketchAt = 0;
+  const sketch = (budget) => {
+    const began = performance.now(), { pen } = cells[0];
+    while (sketchAt < count && performance.now() - began < budget) {
+      const i = sketchAt++, raw = doc.index.pages[i];
+      if (looks[i * 4] || !raw) continue;
+      pen.fillStyle = "#fff";
+      pen.fillRect(0, 0, cw, ch);
+      pen.fillStyle = "#a9adb5";
+      const line = Math.max(2, ch / 52);
+      let y = ch * 0.09;
+      for (let at = 0; at < raw.length && y < ch * 0.92;) {
+        let end = raw.indexOf("\n", at);
+        if (end < 0) end = raw.length;
+        for (let left = end - at; left > 0 && y < ch * 0.92; left -= 90) { pen.fillRect(cw * 0.12, y, cw * 0.76 * Math.min(1, left / 90), line * 0.55); y += line; }
+        at = end + 1;
+      }
+      sendCell(i);
+      setLook(i, 0, 0.6);
+    }
+    return sketchAt < count;
+  };
+  if (doc.index.done < count) doc.index.ready.then(() => { if (!layer.closed) { sketchAt = 0; layer.wake(); } }); // the text of a new file comes a little later
+  /* Step 2: the real pages, those near the camera first. The visited one is drawn once more in full sharpness (step 3). */
+  let busy = 0, close = null, sorted = 0;
+  const waiting = Array.from({ length: count }, (_, i) => i), order = new Float32Array(count);
+  const sort = () => { // the best page comes last, so that it is quick to take
+    const f = direction(), c = Math.cos(layout === "galaxy" ? spin : 0), s = Math.sin(layout === "galaxy" ? spin : 0);
+    for (const i of waiting) {
+      const px = to[i * 9], pz = to[i * 9 + 2], x = px * c - pz * s - eye[0], y = to[i * 9 + 1] - eye[1], z = px * s + pz * c - eye[2];
+      order[i] = Math.hypot(x, y, z) - 0.6 * (x * f[0] + y * f[1] + z * f[2]) - (looks[i * 4 + 1] ? 5 : 0);
+    }
+    waiting.sort((a, b) => order[b] - order[a]);
+  };
   const drawPages = () => {
-    while (busy < 3 && waiting.length && !layer.closed) {
-      let best = 0, score = Infinity;
-      for (let k = 0; k < waiting.length; k += waiting.length > 200 ? 3 : 1) { const { at } = placeOf(waiting[k]), d = at.map((v, j) => v - eye[j]), s = Math.hypot(...d) - 0.6 * dot(d, direction()) - (looks[waiting[k] * 4 + 1] ? 5 : 0); if (s < score) { score = s; best = k; } }
-      const [i] = waiting.splice(best, 1);
+    const most = flight || drag || mixed < 1 ? 1 : 3; // movement goes first
+    while (busy < most && waiting.length && !layer.closed) {
+      if (sorted-- <= 0) { sort(); sorted = 30; }
+      const i = waiting.pop();
       busy++;
       renderPage(doc, i + 1, { width: cw, annotations: false }).then((picture) => {
         if (layer.closed) return;
-        const cell = el("canvas", { width: cw, height: ch }), pen = cell.getContext("2d");
+        const { pen } = cells[0], shape = picture.width / picture.height, w = Math.min(1, shape / wide), h = Math.min(1, wide / shape);
         pen.fillStyle = "#fff";
         pen.fillRect(0, 0, cw, ch);
-        const k = Math.min(cw / picture.width, ch / picture.height);
-        pen.drawImage(picture, (cw - picture.width * k) / 2, (ch - picture.height * k) / 2, picture.width * k, picture.height * k);
-        gl.bindTexture(gl.TEXTURE_2D, atlas);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, ...cellOf(i), gl.RGB, gl.UNSIGNED_BYTE, cell);
-        looks[i * 4] = 0.001;
-        fresh = true;
-      }).catch(() => {}).finally(() => { busy--; });
+        pen.drawImage(picture, (cw * (1 - w)) / 2, (ch * (1 - h)) / 2, cw * w, ch * h);
+        picture.width = 0; // gives the memory back at once
+        sendCell(i);
+        setLook(i, 0, 0.6);
+        fading.push(i);
+        if (count > 60 && Math.abs(i + 1 - view.page) > 3) doc.pdf.getPage(i + 1).then((page) => page.cleanup()).catch(() => {});
+      }).catch(() => {}).finally(() => { busy--; if (!layer.closed) { drawPages(); layer.wake(); } });
     }
   };
   const closeArray = gl.createVertexArray();
@@ -219,6 +271,7 @@ export async function open() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
     close = i;
+    layer.wake();
   }
 
   /* Search */
@@ -226,8 +279,10 @@ export async function open() {
   const light = () => {
     const query = search.value.trim();
     matches = query ? [...new Set(doc.index.search(query, { limit: 100000 }).map((hit) => hit.page - 1))] : [];
-    for (let i = 0; i < count; i++) looks[i * 4 + 1] = 0;
-    for (const i of matches) looks[i * 4 + 1] = 1;
+    const has = new Set(matches);
+    for (let i = 0; i < count; i++) setLook(i, 1, has.has(i) ? 1 : 0);
+    litAt = clock;
+    touch();
     total.textContent = !query ? "" : matches.length ? `${matches.length} of ${count} pages` : "No page has this";
   };
   const nextMatch = (by) => { if (matches.length) visit(by > 0 ? matches.find((i) => i > picked) ?? matches[0] : matches.findLast((i) => i < picked) ?? matches.at(-1)); };
@@ -240,9 +295,11 @@ export async function open() {
     return unit([0, 1, 2].map((i) => f[i] + right[i] * x + up[i] * y));
   };
   const pageUnder = (e) => {
-    const ray = rayAt(e);
+    const ray = rayAt(e), c = Math.cos(layout === "galaxy" ? spin : 0), s = Math.sin(layout === "galaxy" ? spin : 0), reach = (wide * wide + 1) / 4 * 1.05;
     let best = -1, distance = Infinity;
     for (let i = 0; i < count; i++) {
+      const px = to[i * 9], pz = to[i * 9 + 2], x = px * c - pz * s - eye[0], y = to[i * 9 + 1] - eye[1], z = px * s + pz * c - eye[2], along = x * ray[0] + y * ray[1] + z * ray[2];
+      if (x * x + y * y + z * z - along * along > reach || along < -1) continue; // the ray passes it by
       const { at, right, up } = placeOf(i), n = cross(right, up), slope = dot(ray, n);
       if (Math.abs(slope) < 1e-4) continue;
       const k = dot(at.map((v, j) => v - eye[j]), n) / slope;
@@ -253,10 +310,11 @@ export async function open() {
     return best;
   };
   const FOV = 1;
-  let drag = null;
+  let drag = null, pointer = null;
   const keys = new Set();
-  layer.listen(canvas, "pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); });
+  layer.listen(canvas, "pointerdown", (e) => { touch(); drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); });
   layer.listen(canvas, "pointermove", (e) => {
+    touch();
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -264,12 +322,21 @@ export async function open() {
       Object.assign(drag, { x: e.clientX, y: e.clientY });
       return;
     }
-    const now = pageUnder(e);
-    if (now !== hovered) { if (hovered >= 0) looks[hovered * 4 + 2] = 0; hovered = now; if (now >= 0) looks[now * 4 + 2] = 1; canvas.style.cursor = now >= 0 ? "pointer" : "grab"; canvas.title = now >= 0 ? `Page ${now + 1}` : ""; }
+    pointer = { clientX: e.clientX, clientY: e.clientY }; // looked at once in the next frame, however often the mouse reports
   });
+  layer.listen(canvas, "pointerleave", () => { pointer = null; hover(-1); layer.wake(); });
+  layer.listen(canvas, "pointercancel", () => { drag = null; });
+  const hover = (now) => {
+    if (now === hovered) return;
+    if (hovered >= 0 && hovered !== picked) setLook(hovered, 2, 0);
+    hovered = now;
+    if (now >= 0) setLook(now, 2, 1);
+    canvas.style.cursor = now >= 0 ? "pointer" : "grab";
+    canvas.title = now >= 0 ? `Page ${now + 1}` : "";
+  };
   layer.listen(canvas, "pointerup", (e) => { const click = drag && drag.moved <= 5; drag = null; if (!click) return; const i = pageUnder(e); if (i < 0) return pick(-1); if (i === picked) openPage(i); else visit(i); });
-  layer.listen(canvas, "wheel", (e) => { e.preventDefault(); flight = null; const f = rayAt(e), k = clamp(-e.deltaY * 0.012, -2.5, 2.5) * (1 + Math.min(4, Math.hypot(...eye) * 0.05)); for (let i = 0; i < 3; i++) speed[i] += f[i] * k; }, { passive: false });
-  layer.listen(window, "keydown", (e) => { if (e.target !== search && !e.ctrlKey) keys.add(e.key.toLowerCase()); });
+  layer.listen(canvas, "wheel", (e) => { e.preventDefault(); touch(); flight = null; const f = rayAt(e), k = clamp(-e.deltaY * 0.012, -2.5, 2.5) * (1 + Math.min(4, Math.hypot(...eye) * 0.05)); for (let i = 0; i < 3; i++) speed[i] += f[i] * k; }, { passive: false });
+  layer.listen(window, "keydown", (e) => { if (e.target !== search && !e.ctrlKey) { keys.add(e.key.toLowerCase()); touch(); } });
   layer.listen(window, "keyup", (e) => keys.delete(e.key.toLowerCase()));
   layer.listen(window, "blur", () => keys.clear());
 
@@ -288,8 +355,11 @@ export async function open() {
   arrange("galaxy", true);
   light();
   let frames = 0;
-  layer.stop(loop((dt, time) => {
+  const MOVES = ["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"], still = reduced();
+  layer.loop((dt, time) => {
     frames++;
+    clock = time;
+    const moving = flight || drag || mixed < 1 || MOVES.some((key) => keys.has(key)) || Math.abs(speed[0]) + Math.abs(speed[1]) + Math.abs(speed[2]) > 0.002;
     if (flight) {
       flight.time += dt / flight.seconds;
       const k = ease(clamp(flight.time, 0, 1)), now = flight.from.map((v, i) => v + (flight.to[i] - v) * k);
@@ -308,12 +378,19 @@ export async function open() {
     }
     for (let i = 0; i < 3; i++) { eye[i] += speed[i] * dt * 3; speed[i] *= Math.exp(-dt * 4); }
     mixed = Math.min(1, mixed + dt / 1.6);
-    if (layout === "galaxy" && !reduced() && picked < 0 && hovered < 0 && !drag) spin += dt * 0.025;
-    for (let i = 0; i < count; i++) if (looks[i * 4] > 0 && looks[i * 4] < 1) { looks[i * 4] = Math.min(1, looks[i * 4] + dt * 2.5); }
-    gl.bindBuffer(gl.ARRAY_BUFFER, looksBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, looks);
-    if (fresh && time - last > 0.4) { gl.bindTexture(gl.TEXTURE_2D, atlas); gl.generateMipmap(gl.TEXTURE_2D); fresh = false; last = time; }
+    // The galaxy turns slowly. It comes to rest while a page is looked at, and some time after the last touch.
+    const turns = layout === "galaxy" && !still && picked < 0 && hovered < 0 && !drag && time - touched < 20;
+    turning += ((turns ? 1 : 0) - turning) * Math.min(1, dt * 2);
+    if (!turns && turning < 0.004) turning = 0;
+    if (layout === "galaxy") spin += dt * 0.025 * turning;
+    if (!moving) speed.fill(0);
+    if (pointer && !drag) { hover(pageUnder(pointer)); if (!moving && !turning) pointer = null; }
+    for (let k = fading.length - 1; k >= 0; k--) { const i = fading[k], next = still ? 1 : Math.min(1, looks[i * 4] + dt * 1.6); setLook(i, 0, next); if (next === 1) fading.splice(k, 1); }
+    const sketching = sketch(3);
+    if (dirtyTo >= 0) { gl.bindBuffer(gl.ARRAY_BUFFER, looksBuffer); gl.bufferSubData(gl.ARRAY_BUFFER, dirtyFrom * 16, looks, dirtyFrom * 4, (dirtyTo - dirtyFrom + 1) * 4); dirtyFrom = count; dirtyTo = -1; }
+    if (moving) sorted = Math.min(sorted, 5);
     drawPages();
+    const glows = matches.length && !still && time - litAt < 6;
 
     const f = direction(), right = unit(cross(f, [0, 1, 0])), up = cross(right, f), projection = perspective(FOV, canvas.w / canvas.h, 0.05, 240);
     const camera = multiply(projection, cameraMatrix(eye, right, up, f));
@@ -333,7 +410,7 @@ export async function open() {
     const back = (v) => [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]; // the camera, seen from the turning galaxy
     gl.uniformMatrix4fv(at.view, false, multiply(camera, world));
     gl.uniform3f(at.camRight, ...back(right)); gl.uniform3f(at.camUp, ...back(up)); gl.uniform3f(at.eye, ...back(eye));
-    gl.uniform2f(at.card, wide, 1); gl.uniform3f(at.glow, ...accent); gl.uniform1f(at.searching, matches.length ? 1 : 0); gl.uniform1f(at.time, reduced() ? 0 : time);
+    gl.uniform2f(at.card, wide, 1); gl.uniform3f(at.glow, ...accent); gl.uniform1f(at.searching, matches.length ? 1 : 0); gl.uniform1f(at.pulse, glows ? Math.sin((time - litAt) * 4) * Math.min(1, (6 - time + litAt) / 2) : 0);
     gl.bindVertexArray(cardArray);
     drawCards(count, atlas);
     if (close !== null && close === picked && mixed >= 1) {
@@ -345,7 +422,8 @@ export async function open() {
       gl.uniform3f(at.eye, ...eye);
       drawCards(1, closeTexture);
     }
-  }));
+    return !!(moving || turns || turning || fading.length || sketching || glows || pointer);
+  });
   layer.stop(() => { gl.getExtension("WEBGL_lose_context")?.loseContext(); });
-  layer.node.galaxy = { arrange, visit, state: () => ({ layout, picked, close, waiting: waiting.length + busy, matches: matches.length, frames, eye, flying: !!flight }) };
+  layer.node.galaxy = { arrange, visit, state: () => ({ layout, picked, close, waiting: waiting.length + busy, sketched: sketchAt, rests: !turning && !flight, hovered, matches: matches.length, frames, eye, flying: !!flight }) };
 }

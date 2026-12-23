@@ -1,7 +1,7 @@
 /* Small lines beside the scrollbar that show where in the document the matches are. */
 import { $, app, clamp, debounce, el, found, goToHit, on } from "../../core/api.js";
 
-const strip = el("canvas", { className: "study-marks", title: "Matches in this document. Click to go there." });
+const strip = el("canvas", { className: "study-marks", title: "Matches in this file. Click to go there." });
 $("float").append(strip);
 let places = [];
 export function draw() {

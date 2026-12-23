@@ -22,7 +22,7 @@ export function showHits(hits, query, at = null) {
 export async function searchFor(text) { const { openWith } = await import("./search.js"); openWith(text); }
 
 // A cell that starts like a formula would be run by a spreadsheet program.
-const cell = (value) => { let text = String(value ?? ""); if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d[\d\s.,()-]*$/.test(text)) text = `'${text}`; return /[",\n\r;]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; };
+const cell = (value) => { let text = String(value ?? ""); if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d[\d\s.,]*$/.test(text)) text = `'${text}`; return /[",\n\r\t;]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; };
 export const toCsv = (rows) => `\ufeff${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
 
 /** A column chart with one series. values: numbers; onpick(index of the first page). */

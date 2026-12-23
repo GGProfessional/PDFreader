@@ -6,13 +6,15 @@ import { $, el, iconButton, icon, uid } from "./dom.js";
 import { exportPdf, hasChanges, saveCopy } from "./export.js";
 import { parsePages } from "./files.js";
 import { isOpen, panel } from "./panels.js";
-import { emptyNote, formBox, toast, working } from "./ui.js";
+import { arrowKeys, emptyNote, formBox, toast, working } from "./ui.js";
 
 /* ---- Thumbnails: a light placeholder per page; pictures are drawn only near view, several at a time */
 const thumbs = {
   root: null, view: null, nodes: [], wanted: new Set(), drawn: new Map(), busy: 0, run: 0,
   async build() {
     const { view } = app;
+    if (this.view && view && view !== this.view && view.doc === this.view.doc && view.viewer.pagesRotation === this.turn && this.nodes.length) { this.view = view; return this.mark(true); } // another view of the same file
+    this.turn = view?.viewer.pagesRotation;
     this.run++;
     this.observer?.disconnect();
     this.wanted.clear();
@@ -24,7 +26,7 @@ const thumbs = {
     if (view !== app.view) return;
     this.observer = new IntersectionObserver((entries) => { for (const { target, isIntersecting } of entries) isIntersecting ? this.wanted.add(target.page) : this.wanted.delete(target.page); this.pump(); }, { root: this.root, rootMargin: "400px 0px" });
     for (let n = 1; n <= doc.pages; n++) {
-      const node = el("button", { className: "thumb", "aria-label": `Page ${n}` }, el("span", { className: "sheet", style: { aspectRatio: `${first.width} / ${first.height}` } }), el("b", { textContent: n }));
+      const node = el("button", { className: "thumb", tabIndex: -1, "aria-label": `Page ${n}` }, el("span", { className: "sheet", style: { aspectRatio: `${first.width} / ${first.height}` } }), el("b", { textContent: n }));
       node.page = n;
       this.nodes.push(node);
     }
@@ -37,8 +39,9 @@ const thumbs = {
   mark(jump) {
     const node = this.nodes[(app.view?.page ?? 1) - 1];
     if (!node) return;
-    this.current?.removeAttribute("aria-current");
+    if (this.current) { this.current.removeAttribute("aria-current"); this.current.tabIndex = -1; }
     node.setAttribute("aria-current", "page");
+    node.tabIndex = 0; // a thousand pages are one stop for the Tab key; the arrow keys go on from there
     this.current = node;
     if (!isOpen("pages")) return;
     const box = this.root.getBoundingClientRect(), at = node.getBoundingClientRect();
@@ -71,9 +74,18 @@ const thumbs = {
 panel({ id: "pages", title: "Pages", icon: "pages", order: 1, keys: "S", mount(root) {
   thumbs.root = root;
   root.onclick = (e) => { const node = e.target.closest(".thumb"); if (node) app.view.goTo(node.page); };
+  root.onkeydown = (e) => {
+    const at = e.target.page, step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, PageDown: 5, PageUp: -5, Home: -1e9, End: 1e9 }[e.key];
+    if (!at || !step || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const next = thumbs.nodes[Math.min(thumbs.nodes.length, Math.max(1, at + step)) - 1];
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest" });
+  };
 }, show() { if (thumbs.view !== app.view) thumbs.build(); else thumbs.mark(true); } });
 on("page-change", ({ tab }) => { if (tab === app.tab) thumbs.mark(); });
-on("rotation-change", () => { if (thumbs.root) thumbs.build(); });
+on("rotation-change", ({ tab }) => { if (thumbs.root && tab === app.tab) thumbs.build(); });
 on("saved-change", ({ doc, what }) => { if (doc === app.doc && what === "marks") { thumbs.marks(); drawMarks(); } });
 
 /* ---- Contents. A feature can offer contents for files without any: outlineFallback(async (doc) => items) */
@@ -90,15 +102,17 @@ panel({ id: "outline", title: "Contents", icon: "list", order: 2, async show(roo
   let items = await outlineOf(doc), made = false;
   if (!items.length && fallback) { items = (await fallback(doc)) ?? []; made = items.length > 0; }
   if (app.doc !== doc) return;
-  const branch = (list, depth) => list.map((item) => {
+  const MOST = 5000; // entries of one level; a file can claim millions
+  const branch = (list, depth) => [...list.slice(0, MOST).map((item) => entry(item, depth)), ...(list.length > MOST ? [el("p", { className: "note", textContent: `${(list.length - MOST).toLocaleString("en")} more are not shown.` })] : [])];
+  const entry = (item, depth) => {
     const go = el("button", { className: "go", onclick: () => (item.url ? window.open(item.url, "_blank", "noopener") : item.page ? app.view.goTo(item.page, item.point) : item.dest && app.view.links.goToDestination(item.dest)) }, el("span", { textContent: item.title || "Untitled" }), item.page && el("small", { textContent: item.page }));
     if (!item.items?.length) return el("div", { className: "item" }, el("i", { className: "twist" }), go);
     const kids = el("div", { className: "kids", hidden: depth > 0 });
     const fill = () => { if (!kids.firstChild) kids.append(...branch(item.items, depth + 1)); };
     if (depth === 0) fill();
-    const twist = el("button", { className: "twist", "aria-label": "Show sections", "aria-expanded": depth === 0, onclick: () => { fill(); kids.hidden = !kids.hidden; twist.setAttribute("aria-expanded", !kids.hidden); } }, icon("down"));
+    const twist = el("button", { className: "twist", "aria-label": `Sections of ${item.title || "Untitled"}`, "aria-expanded": depth === 0, onclick: () => { fill(); kids.hidden = !kids.hidden; twist.setAttribute("aria-expanded", !kids.hidden); } }, icon("down"));
     return el("div", {}, el("div", { className: "item" }, twist, go), kids);
-  });
+  };
   root.replaceChildren(...(made ? [el("p", { className: "note", textContent: "This file has no contents list, so this one was made from its headings." })] : []), ...(items.length ? branch(items, 0) : [emptyNote("No contents", "This file has no contents list, and no headings were found.")]));
 } });
 on("index-ready", ({ doc }) => { if (doc === app.doc && isOpen("outline") && !$("dock-left").querySelector(".panel-outline .item")) { outlineFor = null; import("./panels.js").then((m) => m.openPanel("outline", { remember: false })); } });
@@ -110,13 +124,18 @@ function drawMarks() {
   const { doc } = app;
   const { marks } = doc.saved;
   marks.sort((a, b) => a.page - b.page);
+  const at = [...marksRoot.querySelectorAll("button")].indexOf(document.activeElement);
   marksRoot.replaceChildren(...(marks.length ? marks.map((mark) => {
-    const go = el("button", { className: "go", title: "Double-click to rename", onclick: () => app.view.goTo(mark.page), ondblclick: async () => {
+    const rename = async () => {
       const made = await formBox({ title: "Rename bookmark", fields: [{ name: "title", label: "Name", value: mark.title }], submit: "Rename" });
-      if (made?.title.trim()) { mark.title = made.title.trim(); doc.changed("marks"); }
-    } }, el("span", { textContent: mark.title }), el("small", { textContent: mark.page }));
-    return el("div", { className: "item" }, go, iconButton("close", `Remove bookmark ${mark.title}`, () => toggleMark(mark.page)));
+      const title = made?.title.trim(), old = mark.title;
+      const set = (to) => () => { const now = doc.saved.marks.find((other) => other.id === mark.id); if (now) now.title = to; doc.changed("marks"); };
+      if (title && title !== old) doc.history.do("rename bookmark", set(title), set(old));
+    };
+    const go = el("button", { className: "go", title: "Double-click or press F2 to rename", onclick: () => app.view.goTo(mark.page), ondblclick: rename, onkeydown: (e) => { if (e.key === "F2") { e.preventDefault(); e.stopPropagation(); rename(); } } }, el("span", { textContent: mark.title }), el("small", { textContent: mark.page }));
+    return el("div", { className: "item" }, go, iconButton("pen", `Rename bookmark ${mark.title}`, rename), iconButton("close", `Remove bookmark ${mark.title}`, () => toggleMark(mark.page)));
   }) : [emptyNote("No bookmarks", "Press B to bookmark the page you are on.")]));
+  if (at >= 0) { const buttons = marksRoot.querySelectorAll("button"); (buttons[Math.min(at, buttons.length - 1)] ?? app.view?.box)?.focus({ preventScroll: true }); }
 }
 panel({ id: "bookmarks", title: "Bookmarks", icon: "mark", order: 3, mount(root) { marksRoot = root; }, show: drawMarks });
 async function toggleMark(n = app.view.page) {
@@ -127,6 +146,10 @@ async function toggleMark(n = app.view.page) {
   const mark = { id: uid(), page: n, title: line.length > 60 ? `${line.slice(0, 58)}…` : line };
   doc.history.do("bookmark", () => { saved.marks.push(mark); doc.changed("marks"); }, () => { saved.marks = saved.marks.filter((other) => other.id !== mark.id); doc.changed("marks"); });
 }
+on("doc-close", ({ doc }) => { // nothing of a closed file stays in memory
+  if (outlineFor === doc) outlineFor = null;
+  if (thumbs.view?.doc === doc) { thumbs.run++; thumbs.observer?.disconnect(); thumbs.wanted.clear(); thumbs.drawn.clear(); thumbs.nodes = []; thumbs.current = null; thumbs.view = null; thumbs.root?.replaceChildren(); }
+});
 on("tab-change", ({ tab }) => { if (!tab) return; if (isOpen("pages") && thumbs.view !== app.view) thumbs.build(); drawMarks(); });
 
 /* ---- Printing: pages become pictures first, so that every printer shows the same */
@@ -142,8 +165,10 @@ async function print() {
   if (!choice) return;
   const pages = choice.range === "all" ? parsePages("all", doc.pages) : choice.range === "current" ? [view.page] : parsePages(choice.pages, doc.pages);
   const area = $("print-area"), urls = [], sizes = new Map();
-  const clean = () => { area.replaceChildren(); urls.forEach((url) => URL.revokeObjectURL(url)); };
+  const clean = () => { if (area.job === urls) area.replaceChildren(); urls.forEach((url) => URL.revokeObjectURL(url)); };
   let copy = null;
+  area.job = urls; // an earlier print may still be waiting to tidy up
+  area.replaceChildren();
   try {
     const done = await working("Preparing to print…", async (step, signal) => {
       const changed = choice.marks && hasChanges(doc);
@@ -154,7 +179,7 @@ async function print() {
         const page = await (copy ?? doc.pdf).getPage(n);
         const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + view.viewer.pagesRotation) % 360 });
         const canvas = await renderPage(copy ? { pdf: copy } : doc, n, { scale: Math.min(choice.sharp / 72, 7000 / Math.max(width, height)), rotation: view.viewer.pagesRotation, intent: "print" });
-        const img = el("img", { src: URL.createObjectURL(await new Promise((ok) => canvas.toBlob(ok))) });
+        const img = el("img", { alt: `Page ${n}`, src: URL.createObjectURL(await new Promise((ok) => canvas.toBlob(ok))) });
         urls.push(img.src);
         await img.decode();
         const size = `${width.toFixed(1)}pt ${height.toFixed(1)}pt`; // each paper size gets its own @page rule

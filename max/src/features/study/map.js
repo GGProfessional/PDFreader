@@ -17,15 +17,19 @@ export async function openMap() {
   const holder = el("div", { className: "study-map-box" }, canvas);
   const name = (i) => data.nodes[i].text;
   const find = (text) => { layer.close(); searchFor(text); };
-  root.replaceChildren(holder, el("aside", {}, el("h3", { textContent: "Strongest links" }), el("p", { className: "note", textContent: "Terms that often share a sentence. Click one to find it." }), el("ul", {}, ...data.edges.slice(0, 40).map((edge) => el("li", {}, el("button", { textContent: name(edge.a), onclick: () => find(name(edge.a)) }), " and ", el("button", { textContent: name(edge.b), onclick: () => find(name(edge.b)) }), el("small", { textContent: ` ${edge.n}×` }))))));
+  root.replaceChildren(holder, el("aside", {}, el("h3", { textContent: "Strongest links" }), el("p", { className: "note", textContent: "Terms that often share a sentence. Click one to find it, or drag it in the map to move it." }), el("ul", {}, ...data.edges.slice(0, 40).map((edge) => el("li", {}, el("button", { textContent: name(edge.a), onclick: () => find(name(edge.a)) }), " and ", el("button", { textContent: name(edge.b), onclick: () => find(name(edge.b)) }), el("small", { textContent: ` ${edge.n}×` }))))));
 
   const g = canvas.getContext("2d");
   const most = Math.max(...data.nodes.map((n) => n.count));
   const nodes = data.nodes.map((node, i) => { const angle = i * 2.4, r = 30 * Math.sqrt(i + 1); return { ...node, x: Math.cos(angle) * r, y: Math.sin(angle) * r, vx: 0, vy: 0, size: 12 + 9 * Math.sqrt(node.count / most) }; });
   const links = data.edges.map((edge) => ({ ...edge, a: nodes[edge.a], b: nodes[edge.b] }));
-  let width = 0, height = 0, room = 100, heat = 1, held = null, over = null, moved = false;
+  let width = 0, height = 0, room = 100, heat = 1, held = null, over = null, moved = false, from = [0, 0], grip = [0, 0];
   const near = (node) => new Set(links.flatMap((l) => (l.a === node ? [l.b] : l.b === node ? [l.a] : [])));
   const measure = () => { for (const node of nodes) { g.font = `600 ${node.size}px "Hanken Grotesk", system-ui, sans-serif`; node.w = g.measureText(node.text).width / 2 + 9; node.h = node.size * 0.62 + 5; } };
+  const inside = (node) => {
+    const mx = Math.max(10, width / 2 - node.w - 8), my = Math.max(10, height / 2 - node.h - 8);
+    node.x = Math.max(-mx, Math.min(mx, node.x)); node.y = Math.max(-my, Math.min(my, node.y));
+  };
   function step() {
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
       const a = nodes[i], b = nodes[j];
@@ -37,11 +41,10 @@ export async function openMap() {
     }
     for (const { a, b, value } of links) { const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, pull = (d - room * 0.9) * 0.045 * (0.4 + value) * heat; a.vx += (dx / d) * pull; a.vy += (dy / d) * pull; b.vx -= (dx / d) * pull; b.vy -= (dy / d) * pull; }
     for (const node of nodes) {
-      if (node === held) { node.vx = node.vy = 0; continue; }
+      if (node === held || node.fixed) { node.vx = node.vy = 0; inside(node); continue; }
       node.vx -= node.x * 0.012 * heat; node.vy -= node.y * 0.012 * heat * (width / Math.max(height, 1));
       node.x += (node.vx *= 0.72); node.y += (node.vy *= 0.72);
-      const mx = Math.max(10, width / 2 - node.w - 8), my = Math.max(10, height / 2 - node.h - 8);
-      node.x = Math.max(-mx, Math.min(mx, node.x)); node.y = Math.max(-my, Math.min(my, node.y));
+      inside(node);
     }
     heat = Math.max(held ? 0.35 : 0, heat * 0.985);
   }
@@ -91,14 +94,14 @@ export async function openMap() {
   quiet = on("theme-change", draw);
   const at = (e) => { const box = canvas.getBoundingClientRect(); return [e.clientX - box.left - width / 2, e.clientY - box.top - height / 2]; };
   const hit = ([x, y]) => nodes.findLast((n) => Math.abs(n.x - x) < n.w && Math.abs(n.y - y) < n.h) ?? null;
-  canvas.onpointerdown = (e) => { held = hit(at(e)); moved = false; if (held) canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointerdown = (e) => { if (e.button) return; const p = at(e); held = hit(p); moved = false; from = p; if (held) grip = [held.x - p[0], held.y - p[1]]; if (held) canvas.setPointerCapture(e.pointerId); };
   canvas.onpointermove = (e) => {
     const p = at(e);
-    if (held) { if (moved || Math.hypot(p[0] - held.x, p[1] - held.y) > 5) { moved = true; [held.x, held.y] = p; heat = Math.max(heat, 0.35); wake(); } return; }
+    if (held) { if (moved || Math.hypot(p[0] - from[0], p[1] - from[1]) > 4) { moved = true; canvas.style.cursor = "grabbing"; held.x = p[0] + grip[0]; held.y = p[1] + grip[1]; inside(held); heat = Math.max(heat, 0.35); wake(); } return; }
     const now = hit(p);
     if (now !== over) { over = now; canvas.style.cursor = now ? "pointer" : ""; draw(); }
   };
-  canvas.onpointerup = () => { const node = held; held = null; if (node && !moved) return find(node.text); wake(); };
-  canvas.onpointercancel = () => { held = null; };
+  canvas.onpointerup = () => { const node = held; held = null; if (!node) return; if (!moved) return find(node.text); node.fixed = true; canvas.style.cursor = "pointer"; wake(); }; // it stays where it was put
+  canvas.onpointercancel = () => { held = null; wake(); };
   canvas.onpointerleave = () => { if (!held && over) { over = null; draw(); } };
 }

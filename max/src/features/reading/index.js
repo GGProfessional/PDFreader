@@ -19,16 +19,16 @@ const from = (node) => (node instanceof Element ? node : { x: innerWidth / 2 - 1
 const ribbon = "read", group = "Reading";
 
 const layoutMenu = (node) => openMenu(from(node), LAYOUTS.map(([id, title]) => [title, () => setLayout(id), "", layoutOf(app.view) === id]));
-const tintMenu = (node) => openMenu(from(node), [...Object.keys(TINTS).map((name) => [name, () => setTint(name), "", tintName() === name]), null, ["Custom colours and brightness", () => import("./tint-box.js").then((m) => m.open())]]);
+const tintMenu = (node) => openMenu(from(node), [...Object.keys(TINTS).map((name) => [name, () => setTint(name), "", tintName() === name]), null, ["Custom colors and brightness", () => import("./tint-box.js").then((m) => m.open())]]);
 const setRuler = async (kind) => { state.ruler = state.ruler === kind ? "" : kind; (await load.pointer()).setRuler(state.ruler); };
 
 command(
   { id: "reading-layout", title: "Page layout", label: "Layout", group, icon: "rd-layout", ribbon, order: 10, keywords: "two pages book spread columns horizontal", run: layoutMenu },
   ...LAYOUTS.map(([id, title, , , keys]) => ({ id: `reading-layout-${id}`, title: `Layout: ${title.toLowerCase()}`, group, icon: "rd-layout", keys, checked: () => app.view && layoutOf(app.view) === id, run: () => setLayout(id) })),
-  { id: "reading-tint", title: "Page colour", label: "Page colour", group, icon: "rd-tint", ribbon, order: 11, when: "always", keywords: "dark night sepia tint invert", run: tintMenu },
-  ...Object.keys(TINTS).map((name) => ({ id: `reading-tint-${name.toLowerCase().replaceAll(" ", "-")}`, title: `Page colour: ${name.toLowerCase()}`, group, icon: "rd-tint", when: "always", checked: () => tintName() === name, run: () => setTint(name) })),
+  { id: "reading-tint", title: "Page color", label: "Page color", group, icon: "rd-tint", ribbon, order: 11, when: "always", keywords: "colour dark night sepia tint invert", run: tintMenu },
+  ...Object.keys(TINTS).map((name) => ({ id: `reading-tint-${name.toLowerCase().replaceAll(" ", "-")}`, title: `Page color: ${name.toLowerCase()}`, group, icon: "rd-tint", when: "always", checked: () => tintName() === name, run: () => setTint(name) })),
   { id: "reading-dark-pages", title: "Dark pages on or off", group, icon: "rd-tint", keys: "I", when: "always", checked: () => tintName() === "Dark", run: () => setTint(tintName() === "Dark" ? "Original" : "Dark") },
-  { id: "reading-tint-box", title: "Page colour: custom colours, contrast and brightness", group, icon: "rd-tint", when: "always", run: () => import("./tint-box.js").then((m) => m.open()) },
+  { id: "reading-tint-box", title: "Page color: custom colors, contrast and brightness", group, icon: "rd-tint", when: "always", run: () => import("./tint-box.js").then((m) => m.open()) },
   { id: "reading-crop", title: "Crop the margins away", label: "Crop margins", group, icon: "rd-crop", ribbon, order: 12, keys: "C", checked: () => app.view && isCropped(app.view), run: () => toggleCrop() },
   { id: "reading-reader", title: "Reader view", label: "Reader", group, icon: "rd-reader", ribbon, order: 13, keys: "Shift+E", keywords: "clean text reflow bionic dyslexia font", run: () => import("./reader.js").then((m) => m.open()) },
   { id: "reading-aloud", title: "Read aloud", label: "Read aloud", group, icon: "rd-voice", ribbon, order: 14, keys: "Shift+A", keywords: "speak voice listen speech", checked: () => state.voice, run: async () => (await load.voice()).toggle(state) },

@@ -1,5 +1,5 @@
 /* What the person can do with recognised text. */
-import { app, confirmBox, editPdf, exportPdf, formBox, pageText, parsePages, pdfjs, plural, saveFile, toast, working } from "../../core/api.js";
+import { app, confirmBox, editPdf, exportPdf, formBox, on, pageText, parsePages, pdfjs, plural, saveFile, toast, working } from "../../core/api.js";
 import { renderRegion, uprightOf } from "./geometry.js";
 import { read, withWorkers, workerCount } from "./ocr.js";
 import { addPages, itemsOf, recordOf, removeAll } from "./record.js";
@@ -25,13 +25,13 @@ async function missingPages(doc) {
 }
 export async function recogniseMissing() {
   const pages = await missingPages(app.doc);
-  if (!pages.length) return toast("Every page of this document already has text.");
+  if (!pages.length) return toast("Every page of this file already has text.");
   return recognise(pages);
 }
 export async function recogniseForm() {
   const { doc, view } = app;
   const choice = await formBox({
-    title: "Recognise text", submit: "Start", intro: "Reads the text in scanned pages, so that you can search, select, highlight and copy it. It works for English and runs on this computer.",
+    title: "Recognize text", submit: "Start", intro: "Reads the text in scanned pages, so that you can search, select, highlight and copy it. It works for English and runs on this computer.",
     fields: [
       { name: "range", label: "Read", type: "select", value: "missing", options: [["missing", "Pages without text"], ["page", "This page"], ["some", "Some pages"]] },
       { name: "pages", label: "Which", placeholder: "1-5, 8, 12-", show: (v) => v.range === "some" },
@@ -42,48 +42,72 @@ export async function recogniseForm() {
   if (choice.range === "missing") return recogniseMissing();
   return recognise(choice.range === "page" ? [view.page] : parsePages(choice.pages, doc.pages));
 }
+let busy = false;
 /** Recognises pages of the current document. Pages that are done stay done if it is stopped. */
 export async function recognise(pages) {
+  if (busy) return toast("Text is being recognized already. Wait until it is done, or cancel it.");
   const { doc, view } = app;
   const typed = [];
   for (const n of pages) if (!recordOf(doc)?.pages[n] && (await pageText(doc, n)).trim()) typed.push(n);
-  if (typed.length && !(await confirmBox("Replace the text?", typed.length === pages.length && pages.length === 1 ? "This page already has text that can be searched. Recognised text is usually less exact." : `${plural(typed.length, "page")} already ${typed.length === 1 ? "has" : "have"} text that can be searched. Recognised text is usually less exact.`, "Recognise anyway"))) return;
-  const rotation = view.viewer.pagesRotation; // a page that was scanned sideways can be turned first
-  const queue = [...pages], done = {};
-  let words = 0, count = 0, broken = 0;
-  const finished = await working("Recognising text…", async (step, signal) => {
-    step(null, "Getting ready");
-    await withWorkers(workerCount(pages.length), signal, async (worker) => {
-      while (queue.length) {
-        const n = queue.shift();
-        signal.throwIfAborted();
-        try {
-          const page = await doc.pdf.getPage(n);
-          const viewport = uprightOf(page, rotation), scale = scaleFor(viewport);
-          const canvas = await renderRegion(page, viewport, box(viewport), scale);
-          signal.throwIfAborted();
-          done[n] = { rotation, words: await read(worker, canvas, scale) };
-          canvas.width = canvas.height = 0;
-          words += done[n].words.length;
-        } catch (error) { signal.throwIfAborted(); console.warn(`Page ${n} was not read:`, error); broken++; }
-        count++;
-        step(count / pages.length, `Page ${count} of ${pages.length}`);
-        if (Object.keys(done).length >= 20) await flushDone();
-      }
+  if (typed.length && !(await confirmBox("Replace the text?", typed.length === pages.length && pages.length === 1 ? "This page already has text that can be searched. Recognized text is usually less exact." : `${plural(typed.length, "page")} already ${typed.length === 1 ? "has" : "have"} text that can be searched. Recognized text is usually less exact.`, "Recognize anyway"))) return;
+  const rotation = view.viewer.pagesRotation, here = view.page;
+  const queue = [...pages.filter((n) => n >= here), ...pages.filter((n) => n < here)]; // the page on screen comes first
+  const turns = new Map(); // how many pages lie which way
+  let done = {}, words = 0, count = 0, broken = 0, told = performance.now(), known;
+  const flushDone = async () => { const part = done; done = {}; told = performance.now(); if (Object.keys(part).length) await addPages(doc, part); };
+  const closing = new AbortController(), stopWatching = on("doc-close", (event) => { if (event.doc === doc) closing.abort(); });
+  busy = true;
+  let finished;
+  try {
+    finished = await working("Recognizing text…", async (step, cancel) => {
+      const signal = AbortSignal.any([cancel, closing.signal]);
+      step(null, "Getting ready");
+      const started = performance.now();
+      try {
+        await withWorkers(workerCount(pages.length), signal, async (lane) => {
+          while (queue.length) {
+            const n = queue.shift();
+            for (let again = false; ; again = true) {
+              try {
+                const page = await doc.pdf.getPage(n), viewport = uprightOf(page, rotation), scale = scaleFor(viewport);
+                const canvas = await renderRegion(page, viewport, box(viewport), scale);
+                page.cleanup(); // the large picture of a scan is not needed again
+                signal.throwIfAborted();
+                const found = await read(lane, canvas, { scale, known });
+                signal.throwIfAborted();
+                canvas.width = canvas.height = 0;
+                if (found.words.length > 3 && found.sure > 70) { known = found.turn; turns.set(found.turn, (turns.get(found.turn) ?? 0) + 1); }
+                done[n] = { rotation: (rotation + found.turn) % 360, ...(found.angle && { angle: found.angle }), words: found.words };
+                words += found.words.length;
+                break;
+              } catch (error) {
+                signal.throwIfAborted();
+                console.warn(`Page ${n} was not read:`, error);
+                if (again) { broken++; break; }
+                await lane.renew(); // the worker may have run out of memory
+              }
+            }
+            count++;
+            const left = ((performance.now() - started) / count) * (pages.length - count);
+            step(count / pages.length, `Page ${count} of ${pages.length}${count > 5 && left > 9000 ? `, about ${left > 90000 ? `${Math.round(left / 60000)} minutes` : `${Math.ceil(left / 10000) * 10} seconds`} left` : ""}`);
+            if (count === 1 || performance.now() - told > 8000) await flushDone();
+          }
+        });
+      } catch (error) { if (closing.signal.aborted) return false; throw error; }
+      return true;
     });
-    return true;
-  });
-  async function flushDone() { const part = { ...done }; for (const n in part) delete done[n]; if (!doc.closed) await addPages(doc, part); }
-  if (Object.keys(done).length) await flushDone();
-  if (doc.closed) return;
-  if (!finished) return toast(count ? `Stopped. The text of ${plural(count, "page")} is kept.` : "Stopped.");
-  if (broken) toast(`${plural(broken, "page")} could not be read.`);
-  else toast(words ? `Found ${plural(words, "word")} on ${plural(pages.length, "page")}. You can search and select them now.` : "No text was found.");
+  } finally { busy = false; stopWatching?.(); await flushDone(); }
+  if (closing.signal.aborted || doc.closed) return;
+  if (!finished) return toast(count ? `Stopped. The text of ${plural(count - broken, "page")} is kept.` : "Stopped.");
+  if (broken) return toast(`${plural(broken, "page")} could not be read.`);
+  const [turn] = turns.keys(), same = turns.size === 1 && turn;
+  const offer = same && app.doc === doc && app.view.viewer.pagesRotation === rotation && { action: [pages.length === 1 ? "Turn the page" : "Turn the pages", () => { if (app.doc === doc) app.view.rotate(turn); }], ms: 12000 };
+  toast(words ? `Found ${plural(words, "word")} on ${plural(pages.length, "page")}. You can search and select them now.` : "No text was found.", offer || undefined);
 }
 export async function removeRecognised() {
-  if (!(await confirmBox("Remove the recognised text?", "The pages stay as they are, but their text can no longer be searched. You can recognise it again.", "Remove", true))) return;
+  if (!(await confirmBox("Remove the recognized text?", "The pages stay as they are, but their text can no longer be searched. You can recognize it again.", "Remove", true))) return;
   await removeAll(app.doc);
-  toast("The recognised text was removed.");
+  toast("The recognized text was removed.");
 }
 
 const WIN = { "‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "ﬁ": "fi", "ﬂ": "fl", "…": "..." };
@@ -119,7 +143,7 @@ export async function saveSearchable() {
   const { doc } = app;
   if (!Object.keys(recordOf(doc)?.pages ?? {}).length) {
     const missing = await missingPages(doc);
-    if (!missing.length) return toast("The text of this document can already be searched. “Save a copy” is enough.");
+    if (!missing.length) return toast("The text of this file can already be searched. “Save a copy” is enough.");
     await recognise(missing);
     if (doc.closed || app.doc !== doc || !Object.keys(recordOf(doc)?.pages ?? {}).length) return;
   }

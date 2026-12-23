@@ -1,6 +1,6 @@
 /* A word search made from the document's own words. */
 import { app, clamp, db, el, emit } from "../../core/api.js";
-import { blip, button, gameLayer, needText, shuffle, soundButton, vocabulary } from "./util.js";
+import { blip, button, gameLayer, needText, shuffle, soundButton, stillHere, vocabulary } from "./util.js";
 
 const SIZE = 14, WAYS = [[1, 0], [0, 1], [1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1], [-1, 1]];
 /** Hides words in a grid. Returns { grid: [[letter]], words: [{ word, cells: [[x, y]] }] } */
@@ -28,10 +28,11 @@ export async function open() {
   const fitting = (d) => vocabulary(d, { min: 4, max: 11 });
   if (!(await needText((d) => fitting(d).length >= 6))) return;
   const best = (await db.get("play", "wordsearch")) ?? { time: null };
-  const clock = el("span", { className: "play-count" }), list = el("ul", { className: "play-words" }), board = el("div", { className: "play-grid", role: "grid", tabIndex: 0, "aria-label": "Letters. Move with the arrow keys, press Enter at the first and the last letter of a word." });
+  if (!stillHere(doc)) return;
+  const clock = el("span", { className: "play-count" }), rest = el("small", { "aria-live": "polite" }), list = el("ul", { className: "play-words" }), board = el("div", { className: "play-grid", role: "grid", tabIndex: 0, "aria-label": "Letters. Move with the arrow keys, press Enter at the first and the last letter of a word." });
   const layer = gameLayer({ title: "Word search", className: "play-search", controls: [clock, button("Hint", () => hint()), button("New puzzle", () => start()), soundButton()] });
   const message = el("div", { className: "play-type-end", role: "status" });
-  layer.root.append(el("div", { className: "play-search-body" }, board, el("div", {}, el("h3", { textContent: "Find these words" }), list, message)));
+  layer.root.append(el("div", { className: "play-search-body" }, board, el("div", {}, el("h3", { textContent: "Find these words" }), rest, list, el("p", { className: "note", textContent: "Drag from the first to the last letter. Words run in every direction, also backwards. With the keyboard: arrow keys, and Enter at both ends." }), message)));
   let puzzle, cells = [], from = null, cursor = [0, 0], began = 0, found = 0, done = false, held = false;
   const node = ([x, y]) => cells[y * SIZE + x];
   function start() {
@@ -40,6 +41,8 @@ export async function open() {
     cells = puzzle.grid.flatMap((row, y) => row.map((letter, x) => el("span", { role: "gridcell", textContent: letter.toUpperCase(), dataset: { x, y } })));
     board.replaceChildren(...cells);
     list.replaceChildren(...puzzle.words.map(({ word }) => el("li", { textContent: word, dataset: { word } })));
+    rest.textContent = `0 of ${puzzle.words.length} found`;
+    clock.textContent = "0:00";
     began = performance.now(); found = 0; done = false; hinted = false; from = null; cursor = [0, 0];
     message.replaceChildren();
     board.focus({ preventScroll: true });
@@ -59,6 +62,7 @@ export async function open() {
     if (!hit) return void (picked.length > 1 && blip(45, 0.12, 0.05, "keys"));
     hit.found = true;
     found++;
+    rest.textContent = `${found} of ${puzzle.words.length} found`;
     blip(67 + found * 2, 0.3, 0.06);
     for (const at of picked) { node(at).classList.add("found"); node(at).style.setProperty("--tone", `${(found * 47) % 360}deg`); }
     list.querySelector(`[data-word="${hit.word}"]`).classList.add("found");
@@ -67,8 +71,9 @@ export async function open() {
   function finish() {
     done = true;
     const time = (performance.now() - began) / 1000, record = !hinted && (best.time === null || time < best.time);
+    const first = best.time === null;
     if (record) { best.time = time; db.set("play", "wordsearch", best); }
-    message.replaceChildren(el("strong", { textContent: record ? "New best time" : "All found" }), el("p", { textContent: `${format(time)}${best.time !== null ? `. Your best is ${format(best.time)}.` : "."}` }), button("New puzzle", () => start()));
+    message.replaceChildren(el("strong", { textContent: record ? "New best time" : hinted ? "All found, with a hint" : "All found" }), el("p", { textContent: `${format(time)}${best.time !== null && !(record && first) ? `. Your best is ${format(best.time)}.` : "."}` }), button("New puzzle", () => start()));
     emit("celebrate", { text: "You found every word" });
     hinted = false;
   }

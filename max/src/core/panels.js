@@ -7,17 +7,34 @@
 import { app } from "./docs.js";
 import { on, emit } from "./bus.js";
 import { $, clamp, el, icon, iconButton } from "./dom.js";
-import { command, getCommand } from "./commands.js";
+import { command, getCommand, keysOf } from "./commands.js";
 import { prefs } from "./store.js";
+import { arrowKeys } from "./ui.js";
 
 const all = new Map();
 const open = { left: null, right: null };
 const dock = { left: $("dock-left"), right: $("dock-right") };
 
 for (const side of ["left", "right"]) {
-  const grip = el("div", { className: "grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Change width" });
-  const setWidth = (width) => dock[side].style.setProperty("--width", `${Math.round(clamp(width, 200, innerWidth * 0.55))}px`);
+  const grip = el("div", { className: "grip", role: "separator", tabIndex: 0, title: "Drag, or use the arrow keys, to change the width", "aria-orientation": "vertical", "aria-label": "Change width", "aria-valuemin": 200 });
+  let now = 0;
+  const setWidth = (width) => {
+    const most = Math.max(200, Math.round(innerWidth * 0.55));
+    now = Math.round(clamp(width, 200, most));
+    dock[side].style.setProperty("--width", `${now}px`);
+    grip.setAttribute("aria-valuenow", now);
+    grip.setAttribute("aria-valuemax", most);
+  };
   setWidth(prefs.get(`dock-${side}`, side === "left" ? 250 : 350));
+  addEventListener("resize", () => setWidth(prefs.get(`dock-${side}`, side === "left" ? 250 : 350)));
+  grip.onkeydown = (e) => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setWidth(now + (side === "left" ? step : -step));
+    prefs.set(`dock-${side}`, now);
+  };
   grip.onpointerdown = (e) => {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
@@ -32,7 +49,7 @@ for (const side of ["left", "right"]) {
 export function panel(...items) {
   for (const item of items) {
     all.set(item.id, { side: "left", when: "doc", order: 50, ...item });
-    command({ id: `panel-${item.id}`, title: `Show ${item.title}`, group: "Panels", icon: item.icon, keys: item.keys, when: item.when ?? "doc", keywords: item.keywords, checked: () => isOpen(item.id), quiet: true, run: () => togglePanel(item.id), ribbon: item.ribbon, order: item.ribbonOrder });
+    command({ id: `panel-${item.id}`, title: `Show ${item.title.toLowerCase()}`, label: item.title, group: "Panels", icon: item.icon, keys: item.keys, when: item.when ?? "doc", keywords: item.keywords, checked: () => isOpen(item.id), quiet: true, run: () => togglePanel(item.id), ribbon: item.ribbon, order: item.ribbonOrder });
   }
   drawRail();
 }
@@ -64,14 +81,17 @@ export function closePanel(side, { remember = true } = {}) {
   if (remember) prefs.set(`open-${side}`, null);
   drawRail();
   emit("panel-change", { id: item.id, open: false });
-  app.view?.focus();
+  if (!$("rail").contains(document.activeElement)) app.view?.focus();
 }
 export const togglePanel = (id) => (isOpen(id) ? closePanel(all.get(id).side) : openPanel(id));
 
 function drawRail() {
   const list = [...all.values()].sort((a, b) => a.order - b.order);
-  const button = (item) => el("button", { className: "icon", title: item.title + (getCommand(`panel-${item.id}`)?.keys ? ` (${getCommand(`panel-${item.id}`).keys})` : ""), "aria-label": item.title, "aria-pressed": isOpen(item.id), disabled: item.when === "doc" && !app.tab, onclick: () => togglePanel(item.id) }, icon(item.icon));
+  const held = $("rail").contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  const key = (item) => keysOf(getCommand(`panel-${item.id}`))[0];
+  const button = (item) => el("button", { className: "icon", dataset: { panel: item.id }, title: item.title + (key(item) ? ` (${key(item)})` : ""), "aria-label": item.title, "aria-pressed": isOpen(item.id), disabled: item.when === "doc" && !app.tab, onclick: () => togglePanel(item.id) }, icon(item.icon));
   $("rail").replaceChildren(...list.filter((i) => i.side === "left").map(button), el("i"), ...list.filter((i) => i.side === "right").map(button));
+  if (held) [...$("rail").querySelectorAll("button")].find((node) => node.getAttribute("aria-label") === held)?.focus();
 }
 on("tab-change", ({ tab, before }) => {
   if (!tab) for (const side of ["left", "right"]) if (open[side]?.when === "doc") closePanel(side, { remember: false });
@@ -79,3 +99,6 @@ on("tab-change", ({ tab, before }) => {
   drawRail();
   if (tab) for (const side of ["left", "right"]) if (open[side]) openPanel(open[side].id, { remember: false });
 });
+
+arrowKeys($("rail"), "button", { before: "ArrowUp", after: "ArrowDown" });
+on("commands-change", () => queueMicrotask(drawRail)); // the shortcuts in the hints

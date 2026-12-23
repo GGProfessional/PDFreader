@@ -4,11 +4,15 @@
 .play-count { font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
 .play .overlay-root { overflow: hidden; }
 .play-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.play-sheet { position: absolute; background: #fff; box-shadow: 0 0 24px rgb(0 0 0 / .32); pointer-events: none; }
+.play-sheet canvas { display: block; width: 100%; }
 .play-help { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 6px 14px; border-radius: 8px; background: var(--bar); color: var(--mute); font-size: 13px; pointer-events: none; animation: play-fade 1s 9s forwards; }
+.play-help.top { bottom: auto; top: 14px; }
 @keyframes play-fade { to { opacity: 0; } }
 .play-book .overlay-root { background: radial-gradient(90% 90% at 50% 42%, color-mix(in srgb, var(--desk) 78%, #8d6b45), color-mix(in srgb, var(--desk) 80%, #2b1c0c)); }
 .play-notice { position: absolute; left: 50%; top: 74%; transform: translate(-50%, -50%); padding: 18px 26px; display: grid; gap: 6px; justify-items: center; text-align: center; background: var(--bar); border-radius: 14px; box-shadow: var(--float); pointer-events: none; }
 .play-notice strong { font-size: 21px; }
+.play-notice small { max-width: 340px; color: var(--mute); }
 .play-notice .button { pointer-events: auto; justify-self: center; margin-top: 6px; background: var(--accent); color: var(--on-accent); }
 
 /* Galaxy: space is dark in every theme */
@@ -26,7 +30,8 @@
 .play-type-text .bad { color: var(--bar); background: var(--bad); border-radius: 3px; }
 .play-type-text .now { box-shadow: -2px 0 var(--accent), inset 0 -3px var(--accent); }
 .play-type .play-type-input { width: 100%; height: 46px; font-size: 18px; padding: 0 14px; }
-.play-track { position: relative; height: 26px; border-radius: 13px; background: var(--field); }
+.play-track { position: relative; height: 28px; border-radius: 14px; background: var(--bar); border: 1px solid var(--line); }
+.play-type-input::placeholder { color: var(--mute); opacity: 1; }
 .play-track i { position: absolute; top: 3px; left: calc(3px + var(--at, 0) * (100% - 46px)); width: 40px; height: 20px; border-radius: 10px; background: var(--accent); transition: left .12s linear; }
 .play-track .ghost { background: none; border: 2px dashed var(--mute); }
 .play-stats { display: flex; gap: 40px; }
@@ -47,11 +52,17 @@
 .play-grid:focus-visible .cursor { outline: 2px solid var(--ink); outline-offset: -3px; }
 .play-grid .hint { animation: play-hint .5s 4 alternate; }
 @keyframes play-hint { to { background: var(--accent); color: var(--on-accent); transform: scale(1.35); } }
+.play-search-body small, .play-search-body .note { color: var(--mute); }
 .play-search-body > div:last-child { width: 220px; display: grid; gap: 10px; }
 .play-words { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 16px; }
 .play-words .found { color: var(--mute); text-decoration: line-through; }
 
 /* Guess the word */
+.play-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; color: var(--mute); font-size: 13px; }
+.play-legend span { display: flex; align-items: center; gap: 6px; }
+.play-legend i { width: 14px; height: 14px; border-radius: 4px; background: var(--press); }
+.play-legend .here { background: #2f9e5f; }
+.play-legend .there { background: #e0b020; }
 .play-guess .overlay-root { overflow: auto; }
 .play-guess-body { min-height: 100%; padding: 16px; display: grid; justify-items: center; align-content: safe center; gap: 14px; }
 .play-guess-board { display: grid; gap: 6px; }

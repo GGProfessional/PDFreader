@@ -3,6 +3,8 @@ import { app, copyImage, el, saveFile } from "../../core/api.js";
 import { button, gameLayer, hash, needText, reduced, rng, vocabulary } from "./util.js";
 
 const SIZE = 1800;
+/** At most n things of a list, evenly from its start to its end. */
+const spread = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.floor((i * list.length) / n)]));
 export async function draw(doc, canvas, { labels = true } = {}) {
   const pen = canvas.getContext("2d"), pages = doc.index.pages.map((page) => page ?? ""), whole = hash(pages.join("|").slice(0, 200000)), random = rng(whole);
   canvas.width = canvas.height = SIZE;
@@ -30,8 +32,8 @@ export async function draw(doc, canvas, { labels = true } = {}) {
   }
   /* Inside: the frequent words, tied to every place where they stand. */
   const found = words.map(([word], w) => {
-    const a = (w / words.length) * Math.PI * 2 + random() * 0.3, r = 150 + (w % 3) * 52;
-    return { word, x: c + Math.cos(a) * r, y: c + Math.sin(a) * r, shift: w * 29, places: doc.index.search(word, { limit: 70 }).map((hit) => (hit.page - 1 + hit.start / Math.max(1, pages[hit.page - 1].length)) / pages.length) };
+    const a = (w / words.length) * Math.PI * 2 + (random() - 0.5) * 0.16, r = 140 + (w % 3) * 82;
+    return { word, x: c + Math.cos(a) * r, y: c + Math.sin(a) * r, shift: w * 29, places: spread(doc.index.search(word, { limit: 20000 }), 70).map((hit) => (hit.page - 1 + hit.start / Math.max(1, pages[hit.page - 1].length)) / pages.length) };
   });
   pen.globalCompositeOperation = "screen";
   for (const { x, y, shift, places } of found) for (const place of places) {

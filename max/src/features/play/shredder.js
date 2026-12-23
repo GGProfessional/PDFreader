@@ -1,32 +1,39 @@
 /* The page runs through a shredder. Only a picture is shredded. */
 import { app, clamp, prefs } from "../../core/api.js";
-import { button, fullCanvas, gameLayer, loop, pagePicture, reduced, soundButton } from "./util.js";
+import { button, fullCanvas, gameLayer, pagePicture, reduced, soundButton } from "./util.js";
 import { crunch } from "./sound.js";
 
 export async function open() {
   const { doc, view } = app;
   let page = view.page, picture = null, through = 0, running = false, back = false, strips = [], shake = 0, tick = 0;
-  const go = button("Shred it", () => { if (running) return; if (through >= 1) { back = true; running = true; for (const strip of strips) strip.from = { ...strip }; joined = 0; } else running = true; });
+  const go = button("Shred it", () => { if (running || !picture) return; layer.help(""); layer.wake(); if (through >= 1) { back = true; running = true; for (const strip of strips) strip.from = { ...strip }; joined = 0; } else running = true; });
   const other = button("Next page", () => load((page % doc.pages) + 1));
-  const layer = gameLayer({ title: "Shredder", className: "play-shred", controls: [go, other, soundButton()], help: "Only for show. Your file stays as it is.", onKey(e) { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.("button")) { e.preventDefault(); go.click(); } } });
+  const layer = gameLayer({ title: "Shredder", className: "play-shred", controls: [go, other, soundButton()], help: "Press Enter to shred this page. It is only for show: your file stays as it is.", onKey(e) { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.("button")) { e.preventDefault(); go.click(); } } });
   const canvas = fullCanvas(layer), pen = canvas.getContext("2d");
   const COUNT = 34;
   let joined = 0;
   async function load(n) {
     page = n;
     const made = await pagePicture(doc, n, 1000);
-    if (layer.closed) return;
+    if (layer.closed || page !== n) return;
     picture = made;
     through = 0; running = false; back = false;
     strips = Array.from({ length: COUNT }, (_, i) => ({ x: 0, y: 0, a: 0, vx: 0, vy: 0, va: 0, sway: i * 1.7 + Math.sin(i * 5) * 3, free: false, rest: false }));
     go.textContent = "Shred it";
     go.disabled = false;
+    layer.wake();
   }
-  layer.stop(loop((dt, time) => {
+  /* The shadow of a strip is drawn once and then only copied. */
+  const shade = document.createElement("canvas");
+  let shadeKey = "";
+  const shadow = (w, h) => { const key = `${w.toFixed(1)} ${h.toFixed(1)}`; if (key === shadeKey) return; shadeKey = key; shade.width = Math.ceil(w + 12); shade.height = Math.ceil(h + 12); const ink = shade.getContext("2d"); ink.shadowColor = "rgb(0 0 0 / .3)"; ink.shadowBlur = 5; ink.fillStyle = "#fff"; ink.fillRect(6, 6, w, h); };
+  let frames = 0;
+  layer.loop((dt, time) => {
+    frames++;
     const { w, h, k } = canvas;
     pen.setTransform(k, 0, 0, k, 0, 0);
     pen.clearRect(0, 0, w, h);
-    if (!picture) return;
+    if (!picture) return false;
     const mouth = h * 0.47, tall = Math.min(h * 0.43, (w * 0.7 * picture.height) / picture.width), wide = (tall * picture.width) / picture.height, left = (w - wide) / 2, one = wide / COUNT;
     if (running && !back) {
       through = Math.min(1, through + (reduced() ? 1 : dt / 3.6));
@@ -39,23 +46,24 @@ export async function open() {
       joined = Math.min(1, joined + (reduced() ? 1 : dt / 1.1));
       const e = 1 - (1 - joined) ** 3;
       for (const strip of strips) for (const key of ["x", "y", "a"]) strip[key] = strip.from[key] * (1 - e);
-      if (joined >= 1) { back = false; running = false; through = 0; for (const strip of strips) Object.assign(strip, { free: false, rest: false, x: 0, y: 0, a: 0 }); go.textContent = "Shred it"; }
+      if (joined >= 1) { back = false; running = false; through = 0; for (const strip of strips) Object.assign(strip, { free: false, rest: false, down: false, x: 0, y: 0, a: 0 }); go.textContent = "Shred it"; }
     }
     /* Strips below the machine */
     const out = tall * through;
+    if (through >= 1) shadow(one * 0.92, tall);
     if (through > 0) for (let i = 0; i < COUNT; i++) {
       const strip = strips[i], sx = (i * picture.width) / COUNT, sw = picture.width / COUNT;
       if (strip.free) {
         if (!back) {
           const floor = h - mouth - 14 - (i % 7) * 5;
-          if (!strip.rest) { strip.vy += 520 * dt; strip.vx += Math.sin(time * 5 + strip.sway) * 60 * dt; strip.x += strip.vx * dt; strip.y += strip.vy * dt; strip.a += strip.va * dt; }
+          if (!strip.rest) { strip.vy += 520 * dt; if (!strip.down) strip.vx += Math.sin(time * 5 + strip.sway) * 60 * dt; strip.x += strip.vx * dt; strip.y += strip.vy * dt; strip.a += strip.va * dt; }
           const reach = Math.max(8, Math.abs(Math.cos(strip.a)) * tall * 0.5), lowest = strip.y + tall / 2 + reach;
-          if (lowest > floor) { strip.y -= lowest - floor; strip.vy *= -0.12; const lean = Math.sign(strip.va || 1) * (Math.PI / 2 - 0.06 * (i % 5)); strip.a += (lean - strip.a) * Math.min(1, dt * 3.2); strip.vx *= 0.94; if (Math.abs(lean - strip.a) < 0.01) strip.rest = true; }
+          if (lowest > floor) { strip.down = true; strip.y -= lowest - floor; strip.vy *= -0.12; strip.va *= 0.9; const lean = Math.sign(strip.va || 1) * (Math.PI / 2 - 0.06 * (i % 5)); strip.a += (lean - strip.a) * Math.min(1, dt * 3.2); strip.vx *= 0.94; if (Math.abs(lean - strip.a) < 0.01 && Math.abs(strip.vx) < 1) strip.rest = true; }
         }
         pen.save();
         pen.translate(left + (i + 0.5) * one + strip.x, mouth + 12 + tall / 2 + strip.y);
         pen.rotate(strip.a);
-        pen.shadowColor = "rgb(0 0 0 / .28)"; pen.shadowBlur = 4;
+        pen.drawImage(shade, -one * 0.46 - 6, -tall / 2 - 6);
         pen.drawImage(picture, sx, 0, sw, picture.height, -one * 0.46, -tall / 2, one * 0.92, tall);
         pen.restore();
         continue;
@@ -82,7 +90,8 @@ export async function open() {
     pen.fillStyle = "#8b8d92";
     pen.font = "600 11px 'Hanken Grotesk', sans-serif";
     pen.fillText("PAGE " + page, mx + 16, mouth + 22);
-  }));
-  layer.node.shredder = { state: () => ({ through: clamp(through, 0, 1), running, free: strips.filter((strip) => strip.free).length }) };
+    return running || (through >= 1 && strips.some((strip) => !strip.rest));
+  });
+  layer.node.shredder = { state: () => ({ through: clamp(through, 0, 1), running, frames, free: strips.filter((strip) => strip.free).length, rests: strips.every((strip) => strip.rest) }) };
   await load(page);
 }

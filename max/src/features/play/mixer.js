@@ -25,7 +25,7 @@ export function toggle(show = !box) {
   const volume = el("input", { type: "range", min: 0, max: 1, step: 0.01, value: prefs.get("play-volume", 0.6), "aria-label": "Volume of everything", oninput: () => setVolume(Number(volume.value)) });
   box = el("section", { className: "play-mixer", role: "dialog", "aria-label": "Sounds" },
     el("header", {}, el("h2", { textContent: "Sounds" }), iconButton("close", "Close", () => toggle(false))),
-    row(["music", "Lo-fi music"]), el("small", { textContent: app.doc ? "Every document has its own tune." : "Open a document to hear its own tune." }), ...NOISES.map(row),
+    row(["music", "Lo-fi music"]), el("small", { textContent: app.doc ? "Every file has its own tune." : "Open a file to hear its own tune." }), ...NOISES.map(row),
     el("div", { className: "play-mix-row" }, el("span", { textContent: "Everything" }), volume),
     el("button", { className: "button", textContent: "Stop all sounds", onclick: () => { stopAll(); showStatus(); for (const check of box.querySelectorAll("[type=checkbox]")) check.checked = false; } }));
   box.onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); toggle(false); } };

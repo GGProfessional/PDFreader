@@ -1,8 +1,10 @@
 /* The bookworm: a pet that lives at the bottom edge of the pages and grows with every page read. */
-import { $, app, clamp, confirmBox, db, el, formBox, on, openMenu, plural, prefs, svg, toast } from "../../core/api.js";
+import { $, app, clamp, confirmBox, db, el, formBox, on, openMenu, overlayOpen, plural, prefs, svg, toast } from "../../core/api.js";
 import { loop, reduced } from "./util.js";
 
-let worm = null, node = null, stop = null, dwell = null, lastActive = Date.now(), lastRead = Date.now(), x = 120, way = 1, stretch = 0, chew = 0, joy = 0, wait = 3, seen = null, bubbleTimer;
+let worm = null, node = null, stop = null, dwell = null, lastActive = Date.now(), lastRead = Date.now(), x = 120, way = 1, stretch = 0, chew = 0, joy = 0, wait = 3, seen = null, bubbleTimer, nap, moved = 0, room = 600, body = null;
+/** Between its walks the worm draws nothing at all. This ends the pause. */
+const wakeUp = () => { clearTimeout(nap); stop?.wake(); };
 const HATS = [[3, "glasses"], [6, "a hat"], [10, "a crown"]];
 export const levelOf = (pages) => Math.floor(Math.sqrt(pages / 2)) + 1;
 const nextLevel = (level) => 2 * level * level;
@@ -18,27 +20,31 @@ function mood() {
 /** Shows or hides the worm, as the setting says. */
 export async function start() {
   worm ??= { name: "Inky", pages: 0, words: 0, food: 6, born: Date.now(), ...(await db.get("play", "worm")) };
-  if (!prefs.get("play-worm", true)) { stop?.(); stop = null; node?.remove(); node = null; return; }
+  if (!prefs.get("play-worm", true)) { stop?.(); clearTimeout(nap); clearTimeout(dwell); stop = null; node?.remove(); node = body = null; return; }
   if (node) return;
   node = el("button", { className: "play-worm", onclick: () => feed(), oncontextmenu: (e) => { e.preventDefault(); menu(); }, onkeydown: (e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); menu(); } } });
   const box = $("stage");
   box.append(node);
+  room = box.clientWidth;
   x = clamp(x, 20, Math.max(40, box.clientWidth - 160));
   draw(0);
   if (!seen) {
     seen = new Set();
-    on("page-change", ({ tab, page }) => { lastActive = Date.now(); clearTimeout(dwell); dwell = setTimeout(() => read(tab, page), 2500); });
+    new ResizeObserver(() => { room = box.clientWidth; wakeUp(); }).observe(box);
+    on("tab-change", wakeUp);
+    on("page-change", ({ tab, page }) => { lastActive = Date.now(); if (node?.dataset.mood === "asleep") wakeUp(); clearTimeout(dwell); dwell = setTimeout(() => read(tab, page), 2500); });
     on("goal-reached", () => party());
-    on("celebrate", () => { joy = 5; });
+    on("celebrate", () => { joy = 5; wakeUp(); });
   }
   if (app.tab) { clearTimeout(dwell); dwell = setTimeout(() => read(app.tab, app.view?.page), 2500); }
-  let since = 1;
+  moved = performance.now();
+  const pause = (ms) => { clearTimeout(nap); nap = setTimeout(() => stop?.wake(), ms); return false; };
   stop = loop((dt, time) => {
-    if (!app.tab || document.hidden) return;
-    since += dt;
-    if (since < (reduced() ? 1 : 1 / 30)) return;
-    move(since, time);
-    since = 0;
+    if (!app.tab || document.hidden || overlayOpen()) { moved = performance.now(); return pause(1500); }
+    const passed = (performance.now() - moved) / 1000;
+    if (passed < 0.03) return true; // 30 pictures a second are enough for a worm
+    moved = performance.now();
+    return move(Math.min(passed, 10), time) || pause(clamp(wait * 1000, 200, 4000));
   });
 }
 function read(tab, page) {
@@ -54,6 +60,7 @@ function read(tab, page) {
   const level = levelOf(worm.pages);
   if (level > before && node) {
     joy = 5;
+    wakeUp();
     const hat = HATS.find(([at]) => at === level);
     say(hat ? `Level ${level}! I have ${hat[1]} now` : `I grew! Level ${level}`);
   }
@@ -66,12 +73,13 @@ function say(text, ms = 3200) {
   clearTimeout(bubbleTimer);
   bubbleTimer = setTimeout(() => bubble.remove(), ms);
 }
-export function party() { joy = 9; if (node) say("Best day ever!"); }
+export function party() { joy = 9; wakeUp(); if (node) say("Best day ever!"); }
 
 /** Gives the worm a word from the page. The word flies to it; on the page it stays where it is. */
 export function feed() {
   if (!node) return;
   lastActive = Date.now();
+  wakeUp();
   const stage = $("stage").getBoundingClientRect();
   const spans = [...(app.view?.box.querySelectorAll(".textLayer span[role=presentation]") ?? [])].filter((span) => { const box = span.getBoundingClientRect(); return box.top > stage.top + 20 && box.bottom < stage.bottom - 40 && span.textContent.trim(); });
   if (!spans.length) return say("Nothing to eat here");
@@ -83,7 +91,7 @@ export function feed() {
   const bite = el("span", { className: "play-bite", textContent: word[0], style: { left: `${box.left - stage.left}px`, top: `${box.top - stage.top}px`, fontSize: `${clamp(box.height * 0.8, 10, 30)}px` } });
   $("stage").append(bite);
   const mouth = node.getBoundingClientRect(), dx = (way > 0 ? mouth.right - 12 : mouth.left + 12) - box.left, dy = mouth.top + 14 - box.top;
-  const eaten = () => { bite.remove(); worm.words++; worm.food = Math.min(12, worm.food + 1); chew = 1.4; joy = Math.max(joy, 1.6); save(); if (worm.words % 5 === 1) say(["Yum", "Crunchy", `“${word[0]}” tastes good`, "More, please", "A fine word"][Math.floor(Math.random() * 5)], 1800); };
+  const eaten = () => { bite.remove(); worm.words++; worm.food = Math.min(12, worm.food + 1); chew = 1.4; joy = Math.max(joy, 1.6); wakeUp(); save(); if (worm.words % 5 === 1) say(["Yum", "Crunchy", `“${word[0]}” tastes good`, "More, please", "A fine word"][Math.floor(Math.random() * 5)], 1800); };
   if (reduced()) return eaten();
   wait = Math.max(wait, 1.2);
   bite.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${dx * 0.45}px, ${dy * 0.35 - 60}px) rotate(12deg) scale(1.25)`, offset: 0.45 }, { transform: `translate(${dx}px, ${dy}px) rotate(200deg) scale(.15)`, opacity: 0.9 }], { duration: 750, easing: "cubic-bezier(.5,0,.8,.6)" }).finished.then(eaten, () => bite.remove());
@@ -106,8 +114,9 @@ function move(dt, time) {
   joy = Math.max(0, joy - dt);
   chew = Math.max(0, chew - dt);
   wait -= dt;
-  const now = mood(), width = node.offsetWidth || 90, room = $("stage").clientWidth;
-  if (!reduced() && now !== "asleep" && wait <= 0) {
+  const now = mood(), width = body?.wide ?? 90, walks = !reduced() && now !== "asleep" && wait <= 0;
+  if (walks) {
+    dt = Math.min(dt, 0.05);
     const pace = now === "hungry" ? 0.8 : joy > 0 ? 2 : 1.25;
     const before = Math.sin(stretch);
     stretch += dt * pace * 3.2;
@@ -117,30 +126,37 @@ function move(dt, time) {
     if (Math.random() < dt * 0.12) { wait = 2 + Math.random() * 7; if (Math.random() < 0.35) way = -way; }
   }
   draw(time);
+  return (walks && wait <= 0) || (!reduced() && (joy > 0 || chew > 0));
 }
-/** Draws the worm as a row of balls: a hump that grows and flattens as it crawls. */
+/** Draws the worm as a row of balls: a hump that grows and flattens as it crawls. The parts are made anew only when it looks different. */
 function draw(time) {
-  const level = levelOf(worm.pages), count = Math.min(4 + level, 13), now = mood(), size = Math.min(7 + level * 0.25, 9.5);
-  const hump = now === "asleep" ? 0.1 : 0.5 - 0.5 * Math.sin(stretch), gap = size * (1.22 - hump * 0.32), wide = count * gap + 26, high = 44;
-  const parts = [];
-  const spots = Array.from({ length: count }, (_, i) => { const t = i / (count - 1); return [10 + i * gap, high - size - 1 - Math.sin(t * Math.PI) * hump * 15 - (i === count - 1 ? (now === "asleep" ? 1 : 7) : 0)]; });
-  const bounce = joy > 0 && !reduced() ? Math.abs(Math.sin(time * 9)) * 5 : 0;
-  spots.forEach(([cx, cy], i) => {
-    const r = i === count - 1 ? size * 1.28 : size * (0.72 + 0.28 * Math.min(1, i / 2));
-    parts.push(svg("circle", { cx, cy: cy - (i === count - 1 ? bounce * 0.6 : 0), r, class: i % 2 ? "b" : "a" }));
-  });
-  const [hx, hy0] = spots[count - 1], hy = hy0 - bounce * 0.6;
-  if (now === "asleep") { parts.push(svg("path", { d: `M${hx - 1} ${hy - 1}q2 2 4 0M${hx + 5} ${hy - 1}q2 2 4 0`, class: "line" }), svg("text", { x: hx + 8, y: hy - 12, class: "z" }, "z")); } else {
-    for (const dx of [0, 6]) parts.push(svg("circle", { cx: hx + dx, cy: hy - 2.5, r: 3, class: "eye" }), svg("circle", { cx: hx + dx + 0.9, cy: hy - 2.3, r: 1.4, class: "pupil" }));
-    const open = chew > 0 ? 1 + 2 * Math.abs(Math.sin(time * 14)) : 0;
-    parts.push(open ? svg("ellipse", { cx: hx + 4, cy: hy + 4.5, rx: 2.6, ry: open, class: "pupil" }) : svg("path", { d: now === "hungry" ? `M${hx + 1} ${hy + 6}q3-3 6 0` : `M${hx} ${hy + 4}q3.500 ${now === "happy" ? 5 : 3} 7 0`, class: "line" }));
+  const level = levelOf(worm.pages), count = Math.min(4 + level, 13), now = mood(), size = Math.min(7 + level * 0.25, 9.5), high = 44, open = chew > 0, key = `${level} ${now} ${open}`;
+  const hump = now === "asleep" ? 0.1 : 0.5 - 0.5 * Math.sin(stretch), gap = size * (1.22 - hump * 0.32);
+  if (body?.key !== key) {
+    const balls = Array.from({ length: count }, (_, i) => svg("circle", { r: (i === count - 1 ? size * 1.28 : size * (0.72 + 0.28 * Math.min(1, i / 2))).toFixed(2), class: i % 2 ? "b" : "a" }));
+    const face = []; // around the middle of the head
+    if (now === "asleep") face.push(svg("path", { d: "M-1-1q2 2 4 0M5-1q2 2 4 0", class: "line" }), svg("text", { x: 8, y: -12, class: "z" }, "z"));
+    else {
+      for (const dx of [0, 6]) face.push(svg("circle", { cx: dx, cy: -2.5, r: 3, class: "eye" }), svg("circle", { cx: dx + 0.9, cy: -2.3, r: 1.4, class: "pupil" }));
+      face.push(open ? svg("ellipse", { cx: 4, cy: 4.5, rx: 2.6, ry: 2, class: "pupil" }) : svg("path", { d: now === "hungry" ? "M1 6q3-3 6 0" : `M0 4q3.500 ${now === "happy" ? 5 : 3} 7 0`, class: "line" }));
+    }
+    const mouth = open ? face.at(-1) : null;
+    if (level >= 3 && now !== "asleep") face.push(svg("path", { d: "M-4-2.500a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4-2.500h-1M3-2.500a4 4 0 1 0 8 0a4 4 0 1 0-8 0", class: "line" }));
+    if (level >= 10) face.push(svg("path", { d: "M-5-9l-1-9 4 4 3-6 3 6 4-4-1 9z", class: "crown" })); else if (level >= 6) face.push(svg("path", { d: "M-9-8h18v-2h-4v-9h-10v9h-4z", class: "hat" }));
+    const head = svg("g", {}, ...face), wide = Math.ceil(count * size * 1.22 + 26), picture = svg("svg", { width: wide, height: high, viewBox: `0 0 ${wide} ${high}`, "aria-hidden": "true" }, ...balls, head);
+    body = { key, balls, head, mouth, picture, wide };
+    node.replaceChildren(picture);
+    node.dataset.mood = now;
   }
-  if (level >= 3 && now !== "asleep") parts.push(svg("path", { d: `M${hx - 4} ${hy - 2.5}a4 4 0 1 0 8 0a4 4 0 1 0-8 0M${hx + 4} ${hy - 2.5}h-1M${hx + 3} ${hy - 2.5}a4 4 0 1 0 8 0a4 4 0 1 0-8 0`, class: "line" }));
-  if (level >= 10) parts.push(svg("path", { d: `M${hx - 5} ${hy - 9}l-1-9 4 4 3-6 3 6 4-4-1 9z`, class: "crown" })); else if (level >= 6) parts.push(svg("path", { d: `M${hx - 9} ${hy - 8}h18v-2h-4v-9h-10v9h-4z`, class: "hat" }));
-  const picture = svg("svg", { width: wide, height: high, viewBox: `0 0 ${wide} ${high}`, "aria-hidden": "true" }, ...parts);
-  if (way < 0) picture.style.transform = "scaleX(-1)";
-  node.replaceChildren(picture);
+  const bounce = joy > 0 && !reduced() ? Math.abs(Math.sin(time * 9)) * 5 : 0;
+  body.balls.forEach((ball, i) => {
+    const last = i === count - 1, cx = (10 + i * gap).toFixed(2), cy = (high - size - 1 - Math.sin((i / (count - 1)) * Math.PI) * hump * 15 - (last ? (now === "asleep" ? 1 : 7) + bounce * 0.6 : 0)).toFixed(2);
+    ball.setAttribute("cx", cx);
+    ball.setAttribute("cy", cy);
+    if (last) body.head.setAttribute("transform", `translate(${cx} ${cy})`);
+  });
+  body.mouth?.setAttribute("ry", (1 + 2 * Math.abs(Math.sin(time * 14))).toFixed(2));
+  body.picture.style.transform = way < 0 ? "scaleX(-1)" : "";
   node.style.transform = `translateX(${x.toFixed(1)}px)`;
-  node.dataset.mood = now;
   if (!node.title) label();
 }

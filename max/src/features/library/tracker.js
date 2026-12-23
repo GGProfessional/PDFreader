@@ -40,12 +40,15 @@ export function longestStreak() {
   return best;
 }
 
-let active = Date.now(), before = Date.now(), dwell = 0, where = "", unsaved = 0, metaDirty = false;
+let active = Date.now(), before = Date.now(), dwell = 0, where = "", ticks = 0, metaDirty = false;
+const unsaved = new Set(); // days that changed; around midnight there can be two
 for (const name of ["pointermove", "pointerdown", "keydown", "wheel", "scroll", "touchstart"]) addEventListener(name, () => { active = Date.now(); }, { passive: true, capture: true });
 for (const name of ["page-change", "view-move"]) on(name, () => { active = Date.now(); }); // also auto-scroll and read aloud
 
 export function save() {
-  if (unsaved) { db.set("reading", dayKey(), today()).catch(() => {}); unsaved = 0; }
+  for (const key of unsaved) if (days.has(key)) db.set("reading", key, days.get(key)).catch(() => {});
+  unsaved.clear();
+  ticks = 0;
   if (metaDirty) { metaDirty = false; for (const key of ["commands", "themes"]) db.set("reading-meta", key, meta[key]).catch(() => {}); }
 }
 onFlush(save);
@@ -77,7 +80,8 @@ function tick() {
     emit("celebrate", { text: "Daily goal reached" });
     toast(`You reached your goal of ${goal} minutes today.`);
   }
-  if ((unsaved += 1) >= 8) save();
+  unsaved.add(dayKey());
+  if (++ticks >= 8) save();
   emit("reading-tick");
 }
 export const beginTracking = () => setInterval(tick, TICK);

@@ -93,6 +93,8 @@ jobs:
         run: npx playwright install chromium --with-deps
       - name: Build
         run: npm run build
+      - name: Make the test files
+        run: node test/fixtures.mjs /tmp/fx
       - name: Check every feature in a browser
         run: |
           failed=0

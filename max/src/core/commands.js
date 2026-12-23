@@ -7,7 +7,7 @@
  *   checked function: whether an on/off command is on now
  *   ribbon  "read" | "markup" | "tools" | "study" | "play": the toolbar group that shows it. Leave out to list it in Ctrl+K only.
  */
-import { emit } from "./bus.js";
+import { emit, on } from "./bus.js";
 import { prefs } from "./store.js";
 
 const all = new Map();
@@ -22,9 +22,11 @@ export function command(...list) {
   keyMap = null;
   emit("commands-change");
 }
+/** Takes a command away again, for example a macro that was deleted. */
+export function removeCommand(id) { if (all.delete(id)) { keyMap = null; emit("commands-change"); } }
 export const commands = () => [...all.values()];
 export const getCommand = (id) => all.get(id);
-export const isAvailable = ({ when }) => (when === "doc" ? hasDocument() : when === "always" ? true : !!when());
+export const isAvailable = ({ when }) => (when === "doc" ? !!hasDocument() : when === "always" ? true : !!when());
 export const isChecked = (item) => (item.checked ? !!item.checked() : undefined);
 
 let recent = prefs.get("recent-commands", []);
@@ -34,17 +36,20 @@ export async function runCommand(id, argument) {
   if (!item || !isAvailable(item)) return;
   emit("command", item);
   if (!item.quiet) { recent = [item.id, ...recent.filter((other) => other !== item.id)].slice(0, 12); prefs.set("recent-commands", recent); }
+  const doc = hasDocument();
   try { return await item.run(argument); } catch (error) {
     if (error?.name === "AbortError") return;
-    console.error(error);
     const { toast } = await import("./ui.js");
+    if (doc && !error?.friendly && (doc.closed || !hasDocument())) { console.info(error); return void toast(`“${item.title}” stopped, because ${doc.closed ? "the PDF was closed" : "no PDF is open in front"}.`); }
+    console.error(error);
     toast(`“${item.title}” did not work. ${error?.friendly ?? ""}`.trim());
   } finally { emit("state-change"); }
 }
 
 /* Shortcuts, which the person can change. */
-let keyMap = null;
-export const keysOf = (item) => { const custom = prefs.get("keys", {})[item.id]; return custom !== undefined ? custom : [item.keys ?? []].flat(); };
+let keyMap = null, own = null;
+on("pref-change", ({ key }) => { if (key === "keys") { own = null; keyMap = null; } });
+export const keysOf = (item) => { const custom = (own ??= prefs.get("keys", {}))[item.id]; return Array.isArray(custom) ? custom.filter((key) => typeof key === "string" && key) : [item.keys ?? []].flat(); };
 export function setKeys(id, keys) {
   const custom = prefs.get("keys", {});
   if (keys === null) delete custom[id]; else custom[id] = keys;

@@ -7,7 +7,43 @@ export const problem = (friendly) => Object.assign(new Error(friendly), { friend
 
 /** A copy of the document as it looks now (annotations and form entries included), open for editing. */
 export async function edit(doc = app.doc) {
-  return { ...(await editPdf(await exportPdf(doc), doc.password)), doc };
+  if (doc.pdf.isPureXfa) throw problem("This is an interactive form (XFA). You can fill it in, print it and save it, but its pages cannot be changed.");
+  const work = { ...(await editPdf(await exportPdf(doc), doc.password)), doc };
+  settle(work);
+  return work;
+}
+/** Puts odd pages right, the way the reader shows them, so that the tools can rely on what the pages say about themselves. */
+export function settle({ pdf, lib }) {
+  const { PDFName, PDFArray, PDFNumber, PDFRef } = lib, N = PDFName.of, { context } = pdf;
+  const rect = (value) => {
+    const list = value instanceof PDFRef ? context.lookup(value) : value;
+    if (!(list instanceof PDFArray) || list.size() !== 4) return null;
+    const [a, b, c, d] = [0, 1, 2, 3].map((i) => { const n = list.lookup(i); return n instanceof PDFNumber ? n.asNumber() : NaN; });
+    const box = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    return box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1] ? box : null;
+  };
+  const known = new Set();
+  let twice = false;
+  for (const { ref, node } of pdf.getPages()) {
+    if (known.has(ref)) { twice = true; continue; }
+    known.add(ref);
+    const raw = (name) => node.getInheritableAttribute(N(name));
+    let media = rect(raw("MediaBox"));
+    if (!media) { media = [0, 0, 612, 792]; node.set(N("MediaBox"), context.obj(media)); }
+    if (raw("CropBox")) { // only what lies on the paper is shown
+      const crop = rect(raw("CropBox")) ?? media, cut = [Math.max(crop[0], media[0]), Math.max(crop[1], media[1]), Math.min(crop[2], media[2]), Math.min(crop[3], media[3])];
+      const shown = cut[2] > cut[0] && cut[3] > cut[1] ? cut : media;
+      node.set(N("CropBox"), context.obj(shown));
+    }
+    const turn = raw("Rotate"), angle = turn instanceof PDFRef ? context.lookup(turn) : turn;
+    if (angle && !(angle instanceof PDFNumber && angle.asNumber() % 90 === 0)) node.set(N("Rotate"), PDFNumber.of(0));
+    // Some files let several pages share one list. Drawing on one page would then show on all of them.
+    for (const name of ["Contents", "Annots"]) { const list = node.get(N(name)); if (list instanceof PDFRef && context.lookup(list) instanceof PDFArray) node.set(N(name), context.obj(context.lookup(list).asArray())); }
+  }
+  if (twice) { // the same page in two places: from now on they are two pages
+    const used = new Set();
+    setPages(pdf, lib, pdf.getPages().map((page) => { if (used.has(page)) return twin(pdf, lib, page); used.add(page); return page; }));
+  }
 }
 export async function createPdf() {
   const lib = await pdfLib();
@@ -32,7 +68,8 @@ export async function finish(work, suffix, options = {}) {
   const lock = options.lock ?? samePassword(doc);
   const name = options.name ?? `${doc.baseName} (${suffix}).pdf`;
   const bytes = await toBytes(work, { ...options, lock });
-  const tab = await openBytes(bytes, name, lock ? { password: lock.userPassword } : {});
+  options.signal?.throwIfAborted();
+  const tab = await openBytes(bytes, name, lock ? { password: lock.userPassword } : { secret: options.secret ?? !!doc?.locked });
   if (tab && options.message !== false) toast(options.message ?? "This is a new copy. Press Ctrl+S to save it.");
   return tab;
 }
@@ -47,30 +84,40 @@ export async function transform(title, suffix, job) {
     if (options === false) return null;
     step(1, "Finishing…");
     await breathe();
-    return finish(work, suffix, options);
+    return finish(work, suffix, { ...options, signal });
   });
 }
 
 /* ---- Choosing pages */
 export const pagesField = (value = "", label = "Pages") => ({ name: "pages", label, value, placeholder: "all", hint: "Such as 1-5, 8, 12-. Also: odd, even, all." });
 export const checkPages = (text, count) => (parsePages(text, count) ? null : `Enter pages between 1 and ${count}, such as 1-5, 8.`);
+/** Says what is wrong with the numbers in a form: empty, too small or too large. */
+export function checkNumbers(fields, v) {
+  for (const { name, label, type, min, max, show } of fields) {
+    if (type !== "number" || (show && !show(v))) continue;
+    const plain = label.replace(/\s*\(.*\)$/, "");
+    if (!Number.isFinite(v[name])) return `${plain}: enter a number.`;
+    if ((min !== undefined && v[name] < min) || (max !== undefined && v[name] > max)) return max === undefined ? `${plain}: enter ${min} or more.` : `${plain}: enter a number from ${min} to ${max}.`;
+  }
+  return null;
+}
 /** A form that has a page field; resolves with { ...values, list } or null. */
 export async function pageForm({ title, submit, fields, intro, check, wide, preview }) {
-  const { doc } = app;
-  const values = await formBox({ title, submit, fields, intro, wide, preview, check: async (v) => ("pages" in v ? checkPages(v.pages, doc.pages) : null) ?? (await check?.(v)) });
-  return values && { ...values, list: parsePages(values.pages ?? "", doc.pages) };
+  const { doc } = app, which = fields.find((field) => field.name === "pages");
+  const values = await formBox({ title, submit, fields, intro, wide, preview, check: async (v) => (which && (which.show?.(v) ?? true) ? checkPages(v.pages, doc.pages) : null) || (await check?.(v)) || checkNumbers(fields, v) });
+  return values && { ...values, list: parsePages(values.pages ?? "", doc.pages) ?? [] };
 }
 
 /* ---- Reading other PDFs, also locked ones */
 export async function openForEdit(bytes, name) {
   let password;
   for (;;) {
-    try { return { ...(await editPdf(bytes, password)), password }; } catch (error) {
-      if (!/encrypted|password/i.test(error.message)) { console.error(error); throw problem(`“${name}” is not a PDF, or it is damaged.`); }
+    try { const work = { ...(await editPdf(bytes, password)), password }; settle(work); return work; } catch (error) {
+      if (!/encrypted|password/i.test(error.message)) { console.error(error); throw problem(/encryption|crypt filter|key length/i.test(error.message) ? `“${name}” is locked in a way that the tools cannot open.` : `“${name}” is not a PDF, or it is damaged.`); }
       const wrong = password !== undefined && password !== "";
       if (password === undefined) { password = ""; continue; } // many locked files open without a password
       const made = await formBox({ title: "This PDF is locked", intro: wrong ? "That password did not work. Try again." : `Enter the password for “${name}”.`, fields: [{ name: "password", label: "Password", type: "password" }], submit: "Open" });
-      if (!made) throw new DOMException("Cancelled", "AbortError");
+      if (!made) throw new DOMException("Canceled", "AbortError");
       password = made.password;
     }
   }
@@ -99,7 +146,8 @@ export function setPages(pdf, lib, pages) {
   tree.set(N("Kids"), context.obj(pages.map((page) => page.ref)));
   tree.set(N("Count"), PDFNumber.of(pages.length));
   for (const name of INHERITED) tree.delete(N(name));
-  if (kept.size < old.length) { pruneFields(pdf, lib); pruneOutline(pdf, lib); catalog.delete(N("PageLabels")); }
+  if (kept.size < old.length) { pruneFields(pdf, lib); pruneOutline(pdf, lib); }
+  if (pages.length !== old.length || pages.some((page, i) => page !== old[i])) catalog.delete(N("PageLabels")); // they belong to places, not to pages
   pdf.pageCache.invalidate();
   pdf.pageCount = pages.length;
 }
@@ -215,14 +263,52 @@ function pruneOutline(pdf, lib) {
   };
   if (!visit(root)) pdf.catalog.delete(N("Outlines"));
 }
-/** Makes a flat contents list: [[title, pageRef], ...]. */
+/** The contents list as plain data: [{ title, page, view, kids }]. page is the page object it leads to, or null. */
+export function readOutline(pdf, lib) {
+  const { PDFName, PDFDict, PDFArray, PDFRef } = lib, N = PDFName.of, { context } = pdf;
+  const root = pdf.catalog.lookup(N("Outlines")), seen = new Set();
+  const read = (node, depth) => {
+    const list = [];
+    for (let ref = node.get(N("First")); ref instanceof PDFRef && !seen.has(ref) && seen.size < 20000;) {
+      seen.add(ref);
+      const item = context.lookup(ref);
+      if (!(item instanceof PDFDict)) break;
+      const action = item.lookup(N("A")), dest = item.get(N("Dest")) ?? (action instanceof PDFDict && action.lookup(N("S")) === N("GoTo") ? action.get(N("D")) : null);
+      const target = dest ? destinationArray(pdf, lib, dest) : null, page = target?.size() && target.get(0) instanceof PDFRef ? target.get(0) : null;
+      const view = page ? target.asArray().slice(1).map((_, i) => target.lookup(i + 1) ?? null) : null;
+      list.push({ title: item.lookup(N("Title"))?.decodeText?.() ?? "", page, view: view?.length && !view.some((value) => value instanceof PDFDict || value instanceof PDFArray) ? view : null, kids: depth < 30 ? read(item, depth + 1) : [] });
+      ref = item.get(N("Next"));
+    }
+    return list;
+  };
+  return root instanceof PDFDict ? read(root, 0) : [];
+}
+/** The part of a contents list that leads to certain pages. places: Map from old page object to new. fit: the pages look different now, so only the page counts. */
+export function moveOutline(entries, places, fit = false) {
+  const list = [];
+  for (const { title, page, view, kids } of entries) {
+    const below = moveOutline(kids, places, fit), now = places.get(page);
+    if (now) list.push({ title, page: now, view: fit ? null : view, kids: below }); else if (below.length) list.push({ title, page: below[0].page, view: below[0].view, kids: below });
+  }
+  return list;
+}
+/** Makes a contents list. entries: [title, page object] or { title, page, view, kids } */
 export function addOutline(pdf, lib, entries) {
-  const { PDFName, PDFHexString } = lib, N = PDFName.of;
-  const { context } = pdf;
+  const { PDFName, PDFHexString } = lib, N = PDFName.of, { context } = pdf;
   if (!entries.length) return;
-  const root = context.nextRef(), refs = entries.map(() => context.nextRef());
-  entries.forEach(([title, page], i) => context.assign(refs[i], context.obj({ Title: PDFHexString.fromText(title), Parent: root, Dest: [page, N("Fit")], ...(i ? { Prev: refs[i - 1] } : {}), ...(i < refs.length - 1 ? { Next: refs[i + 1] } : {}) })));
-  context.assign(root, context.obj({ Type: "Outlines", First: refs[0], Last: refs.at(-1), Count: refs.length }));
+  const put = (list, parent, top) => {
+    const refs = list.map(() => context.nextRef());
+    list.forEach((entry, i) => {
+      const { title, page, view = null, kids = [] } = Array.isArray(entry) ? { title: entry[0], page: entry[1] } : entry;
+      const item = context.obj({ Title: PDFHexString.fromText(title), Parent: parent, Dest: [page, ...(view ?? [N("Fit")])], ...(i ? { Prev: refs[i - 1] } : {}), ...(i < refs.length - 1 ? { Next: refs[i + 1] } : {}) });
+      context.assign(refs[i], item);
+      if (kids.length) put(kids, refs[i], false);
+    });
+    const node = context.lookup(parent);
+    for (const [name, value] of [["First", refs[0]], ["Last", refs.at(-1)], ["Count", lib.PDFNumber.of(top ? refs.length : -refs.length)]]) node.set(N(name), value);
+  };
+  const root = context.register(context.obj({ Type: "Outlines" }));
+  put(entries, root, true);
   pdf.catalog.set(N("Outlines"), root);
 }
 /** Copied pages bring their form fields, but not the form itself. This puts the form together again. */

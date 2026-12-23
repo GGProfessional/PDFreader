@@ -15,20 +15,22 @@ const css = (name) => `${/Oblique|Italic/.test(name) ? "italic " : ""}${/Bold/.t
 export async function lineOf(pdf, lib, kind, text, size, color = [0, 0, 0]) {
   const paint = lib.rgb(...color);
   if (kind.can(text)) return { width: kind.font.widthOfTextAtSize(text, size), height: size, picture: false, draw: (page, { x, y, angle = 0, opacity = 1 }) => page.drawText(text, { x, y, size, font: kind.font, color: paint, rotate: lib.degrees(angle), opacity }) };
-  const k = Math.min(4, 1600 / size), font = css(kind.name).replace("{size}", String(size * k));
-  const canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
-  pen.font = font;
-  const width = pen.measureText(text).width, deep = size * 0.3;
-  canvas.width = Math.min(16000, Math.ceil(width) + 2);
-  canvas.height = Math.ceil(size * 1.35 * k);
+  const canvas = document.createElement("canvas"), pen = canvas.getContext("2d"), font = (k) => css(kind.name).replace("{size}", String(size * k));
+  pen.font = font(1);
+  const wide = pen.measureText(text).width || 1, deep = size * 0.3, side = size * 0.15; // some letters reach over their edges
+  const k = Math.min(4, 1600 / size, 12000 / (wide + 2 * side)); // a long line gets fewer dots, but is never cut off
+  pen.font = font(k);
+  const width = pen.measureText(text).width;
+  canvas.width = Math.max(1, Math.ceil(width + 2 * side * k));
+  canvas.height = Math.max(1, Math.ceil(size * 1.35 * k));
   const again = canvas.getContext("2d");
-  again.font = font;
+  again.font = font(k);
   again.fillStyle = `rgb(${color.map((c) => Math.round(c * 255)).join(" ")})`;
-  again.fillText(text, 0, (size * 1.35 - deep) * k);
+  again.fillText(text, side * k, (size * 1.35 - deep) * k);
   const image = await pdf.embedPng(await blobBytes(await toBlob(canvas)));
   return { width: width / k, height: size, picture: true, draw: (page, { x, y, angle = 0, opacity = 1 }) => {
     const turn = (angle * Math.PI) / 180;
-    page.drawImage(image, { x: x + Math.sin(turn) * deep, y: y - Math.cos(turn) * deep, width: canvas.width / k, height: size * 1.35, rotate: lib.degrees(angle), opacity });
+    page.drawImage(image, { x: x + Math.sin(turn) * deep - Math.cos(turn) * side, y: y - Math.cos(turn) * deep - Math.sin(turn) * side, width: canvas.width / k, height: canvas.height / k, rotate: lib.degrees(angle), opacity });
   } };
 }
 export const hexColor = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);

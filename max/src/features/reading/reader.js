@@ -1,5 +1,5 @@
 /* Reader view: only the text, set the way the person likes it. */
-import { app, clamp, debounce, el, emit, iconButton, openMenu, overlay, prefs } from "../../core/api.js";
+import { app, clamp, debounce, el, emit, iconButton, on, openMenu, overlay, prefs } from "../../core/api.js";
 import { pageBlocks } from "./text.js";
 
 const FONTS = { "Hanken Grotesk": "\"Hanken Grotesk\", sans-serif", Serif: "Georgia, Cambria, \"Times New Roman\", serif", Verdana: "Verdana, \"DejaVu Sans\", sans-serif", "Comic Sans": "\"Comic Sans MS\", \"Comic Neue\", cursive", Typewriter: "Consolas, \"Courier New\", monospace" };
@@ -21,8 +21,8 @@ export function open() {
   const start = view.page;
   let current = start, ready = false;
   const column = el("article", { className: "rd-column", lang: doc.lang ?? "" });
-  const layer = overlay({ title: doc.baseName, className: "rd-reader", onKey, onClose() { seen.disconnect(); if (!view.closed && current !== start) view.goTo(current); emit("state-change"); } });
-  const { root } = layer;
+  const layer = overlay({ title: doc.baseName, className: "rd-reader", onKey, onClose() { leave(); seen.disconnect(); if (!view.closed && current !== start) view.goTo(current); emit("state-change"); } });
+  const { root } = layer, leave = on("tab-change", () => layer.close());
   root.append(column);
 
   const place = el("output", { className: "note" });
@@ -64,7 +64,7 @@ export function open() {
     section.style.minHeight = "";
     section.replaceChildren(el("small", { className: "rd-page-number", textContent: section.page }), ...(blocks.length ? blocks.map((block) => {
       const text = block.text.replace(/\s+/g, " ").trim();
-      return el(block.type === "h1" ? "h2" : block.type === "h2" ? "h3" : "p", { dataset: { block: "" } }, ...(now.bionic ? bionic(text) : [text]));
+      return el(block.type === "h1" ? "h2" : block.type === "h2" ? "h3" : "p", { dir: "auto", className: block.type === "li" ? "rd-item" : "", dataset: { block: "" } }, ...(now.bionic ? bionic(text) : [text]));
     }) : [el("p", { className: "note", textContent: "No text on this page. If it is a scan, text recognition can read it." })]));
     if (above) root.scrollTop += section.offsetHeight - before;
   }

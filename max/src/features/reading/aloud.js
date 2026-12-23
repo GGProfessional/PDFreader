@@ -12,8 +12,19 @@ async function localVoices() {
 }
 let now = null; // { doc, view, page, queue, at, state, ... }
 
-/** The rectangles of text pieces [item, offset] from..to on a page that is on screen. */
-function rectsOf(page, from, to) {
+/** The rectangles of letters, given as a list of [item, offset], on a page that is on screen. */
+function rectsOf(page, letters) {
+  // Text pieces that follow each other make one range. Arabic runs backwards, and columns can jump.
+  const runs = [];
+  for (const [item, offset] of letters) {
+    const run = runs.at(-1);
+    if (!run || Math.min(Math.abs(item - run.low[0]), Math.abs(item - run.high[0])) > 3) { runs.push({ low: [item, offset], high: [item, offset] }); continue; }
+    if (item < run.low[0] || (item === run.low[0] && offset < run.low[1])) run.low = [item, offset];
+    if (item > run.high[0] || (item === run.high[0] && offset > run.high[1])) run.high = [item, offset];
+  }
+  return runs.flatMap(({ low, high }) => rangeOf(page, low, high));
+}
+function rangeOf(page, from, to) {
   const highlighter = now.view.pageView(page).textLayer?.highlighter;
   const divs = highlighter?.textDivs;
   if (!divs || !from || !to) return [];
@@ -45,8 +56,8 @@ async function sentencesOf(doc, page) {
 function mark(piece, start = null, length = 0) {
   if (!now) return;
   const { from } = piece;
-  const word = start === null || !from ? [] : rectsOf(piece.page, from[start], from[Math.min(from.length, start + length) - 1]);
-  if (start === null || !now.marks) now.marks = { sentence: from ? rectsOf(piece.page, from.find((_, i) => piece.text[i].trim()), from[piece.text.trimEnd().length - 1]) : [], word: [] };
+  const word = start === null || !from ? [] : rectsOf(piece.page, from.slice(start, start + length));
+  if (start === null || !now.marks) now.marks = { sentence: from ? rectsOf(piece.page, from.filter((_, i) => piece.text[i].trim())) : [], word: [] };
   now.marks.word = word;
   repaint("reading-voice", now.doc);
   const rect = word[0] ?? now.marks.sentence[0];
@@ -58,7 +69,7 @@ async function speak() {
   const session = now;
   if (!session || session.paused) return;
   while (session.at >= session.queue.length) { // the next page
-    if (session.once || session.page >= session.doc.pages) return stop();
+    if (session.page >= session.doc.pages) { const silent = !session.line; stop(); return toast(silent ? "There is no text to read from here on. If this is a scan, text recognition can read it." : "That was the end of the file."); }
     session.page++;
     session.queue = await sentencesOf(session.doc, session.page).catch(() => []);
     session.at = 0;
@@ -96,7 +107,8 @@ export function stop() {
   emit("state-change");
 }
 export async function toggle(state) {
-  if (now) return stop();
+  if (now && isShown()) return stop();
+  stop(); // it was waiting in another tab
   const selection = currentSelection(), { doc, view } = app;
   const voices = await localVoices();
   if (!voices.length) return toast("No voice was found on this computer. In Windows, add one in Settings > Time & language > Speech.", { ms: 7000 });
@@ -116,7 +128,7 @@ export async function toggle(state) {
     if (at >= 0) session.at = Math.max(0, starts.findLastIndex((s) => s <= at));
     clearSelection();
   } else { session.queue = await sentencesOf(doc, session.page).catch(() => []); }
-  if (now) return;
+  if (now || view.closed || !app.tabs.includes(view.tab)) return;
 
   const rate = el("output", { title: "Speed" }), play = iconButton("rd-pause", "Pause", pause);
   const changeRate = (by) => { const value = clamp(Math.round((prefs.get("reading-voice-rate", 1) + by) * 10) / 10, 0.5, 3); prefs.set("reading-voice-rate", value); session.draw(); if (!session.paused) again(); };
@@ -133,12 +145,23 @@ export async function toggle(state) {
   session.bar = el("div", { className: "rd-bar", role: "toolbar", "aria-label": "Read aloud" }, iconButton("back", "Sentence back", () => step(-1)), play, iconButton("forward", "Sentence forward", () => step(1)), iconButton("minus", "Slower", () => changeRate(-0.1)), rate, iconButton("plus", "Faster", () => changeRate(0.1)), name, sleep, iconButton("close", "Stop reading", stop));
   $("float").append(session.bar);
   now = session;
-  state.voice = true;
   session.draw();
-  emit("state-change");
+  follow();
   speak();
 }
+/** Is the document that is read on screen? */
+const isShown = () => app.tab === now.view.tab || app.split === now.view.tab;
+/** Reading waits while another tab or the library is shown, and ends when its tab is closed. */
+function follow() {
+  if (!now) return;
+  if (now.view.closed || !app.tabs.includes(now.view.tab)) return stop();
+  const shown = isShown();
+  if (!shown && !now.paused) pause();
+  now.bar.hidden = !shown;
+  now.state.voice = shown;
+  emit("state-change");
+}
 on("doc-close", ({ doc }) => { if (now?.doc === doc) stop(); });
-on("tabs-change", () => { if (now?.view.closed) stop(); });
+on("tabs-change", follow);
 on("text-render", ({ tab, page }) => { if (now?.view === tab.view && page === now.page && now.queue[now.at] && !now.marks?.sentence.length) mark(now.queue[now.at]); });
 addEventListener("pagehide", () => speech?.cancel());

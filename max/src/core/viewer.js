@@ -1,6 +1,6 @@
 /* One view of a document: a PDF.js viewer with our layers and instant search on top. */
 import { emit } from "./bus.js";
-import { $, clamp, debounce, el } from "./dom.js";
+import { $, clamp, debounce, el, idle } from "./dom.js";
 import { pdfjs } from "./pdfjs-global.js";
 import * as web from "pdfjs-dist/web/pdf_viewer.mjs";
 import { prefs } from "./store.js";
@@ -23,6 +23,13 @@ export function repaint(id = null, doc = null, page = null) {
 }
 const views = new Set();
 
+/* Drawn pages take a lot of memory. The hidden tabs that were seen last stay drawn; the others let their pages go after a minute, and draw them again when they are shown. */
+const WARM = 3, REST = 60_000;
+function restViews() {
+  const hidden = [...views].filter((view) => !view.placed && view.hiddenAt).sort((a, b) => b.hiddenAt - a.hiddenAt);
+  for (const view of hidden.slice(WARM)) if (Date.now() - view.hiddenAt >= REST) view.rest();
+}
+
 /** Takes the place of PDF.js's own search: the matches come from our index. */
 class InstantFind {
   constructor(view) { this.view = view; this.clear(); }
@@ -35,18 +42,50 @@ class InstantFind {
   }
 }
 
+/*
+ * PDF.js puts its words into the page with a translation library that looks at every page of a document at once, in the middle of
+ * opening it. The names of pages are written here directly; only the few other texts (of form fields and notes) go through the library.
+ */
+const library = new web.GenericL10n("en-us");
+const translate = (node) => { if (node.dataset.l10nId === "pdfjs-page-landmark") node.ariaLabel = `Page ${node.dataset.pageNumber}`; else library.translateOnce(node); };
+class Words {
+  watch(root) {
+    this.observer = new MutationObserver((changes) => {
+      for (const { type, target, addedNodes } of changes) {
+        if (type === "attributes") { if (target.dataset.l10nId) translate(target); continue; }
+        for (const node of addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.dataset.l10nId) translate(node);
+          if (node.firstElementChild) node.querySelectorAll("[data-l10n-id]").forEach(translate);
+        }
+      }
+    });
+    this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-l10n-id", "data-l10n-args"] });
+  }
+  getLanguage() { return "en-us"; }
+  getDirection() { return "ltr"; }
+  get(ids, args) { return library.get(ids, args); }
+  async translate() {}
+  translateOnce(node) { return library.translateOnce(node); }
+  async destroy() { this.observer.disconnect(); }
+  pause() {}
+  resume() {}
+}
+
 export class View {
   constructor(tab, start) {
     this.tab = tab;
     this.doc = tab.doc;
-    this.box = el("div", { className: "view-box", tabIndex: 0, "aria-label": `Pages of ${tab.doc.name}` }, el("div", { className: "pdfViewer" }));
+    this.box = el("div", { className: "view-box", tabIndex: 0, role: "region", "aria-label": `Pages of ${tab.doc.name}` }, el("div", { className: "pdfViewer" }));
     this.box.view = this;
     $("views").append(this.box);
     this.stop = new AbortController();
     const eventBus = (this.eventBus = new web.EventBus());
     this.links = new web.PDFLinkService({ eventBus, externalLinkTarget: web.LinkTarget.BLANK });
     this.find = new InstantFind(this);
-    this.viewer = new web.PDFViewer({
+    this.words = new Words();
+    this.words.watch(this.box.firstChild);
+    this.viewer = new web.PDFViewer({ l10n: this.words,
       container: this.box, viewer: this.box.firstChild, eventBus, linkService: this.links, findController: this.find,
       imageResourcesPath: "/pdfjs/images/", supportsPinchToZoom: false, abortSignal: this.stop.signal, minDurationToUpdateCanvas: 200,
       annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE, enableSelectionRendering: false,
@@ -58,22 +97,39 @@ export class View {
     this.links.goToDestination = (dest) => { this.remember(); return go(dest); };
 
     this.firstPage = new Promise((resolve) => { this.resolveFirst = resolve; });
-    this.pagesReady = new Promise((resolve) => eventBus.on("pagesinit", () => { this.restore(start); resolve(); }, { once: true }));
+    this.pagesReady = new Promise((resolve) => eventBus.on("pagesinit", () => { if (!this.closed) this.restore(start); resolve(); }, { once: true }));
     eventBus.on("pagechanging", ({ pageNumber }) => emit("page-change", { tab, page: pageNumber }));
     eventBus.on("scalechanging", ({ scale }) => { emit("scale-change", { tab, scale }); requestAnimationFrame(() => this.paint()); });
     eventBus.on("rotationchanging", () => emit("rotation-change", { tab }));
     eventBus.on("updateviewarea", ({ location }) => { this.location = location; this.savePosition(); emit("view-move", { tab }); });
     for (const name of ["pagerendered", "textlayerrendered"]) eventBus.on(name, ({ pageNumber }) => {
+      if (this.closed) return; // a page that was still being drawn when the tab closed
       this.paint(null, pageNumber);
       if (name === "pagerendered") { this.resolveFirst(); emit("page-render", { tab, page: pageNumber, div: this.pageView(pageNumber).div }); } else emit("text-render", { tab, page: pageNumber, div: this.pageView(pageNumber).div });
     });
+    /** The first page can be seen and its text can be selected, and the window has a moment for other work. */
+    this.readable = Promise.race([new Promise((next) => eventBus.on("textlayerrendered", next, { once: true })), this.firstPage.then(() => new Promise((next) => setTimeout(next, 1500)))]).then(idle);
+    if (!this.doc.large) this.readable.then(() => this.measurePages());
     this.savePosition = debounce(() => this.rememberPosition(), 500);
-    this.resizer = new ResizeObserver(debounce(() => { if (this.placed && isNaN(this.viewer.currentScaleValue)) this.viewer.currentScaleValue = this.viewer.currentScaleValue; }, 40));
+    this.resizer = new ResizeObserver(debounce(() => { if (this.placed && this.box.clientWidth && isNaN(this.viewer.currentScaleValue)) this.viewer.currentScaleValue = this.viewer.currentScaleValue; }, 40));
     this.resizer.observe(this.box);
     views.add(this);
     this.links.setDocument(this.doc.pdf);
     this.viewer.setDocument(this.doc.pdf);
     addZoom(this);
+  }
+  /** Learns the size of every page, a few at a time and after the first page can be read. PDF.js would ask for all of them at once. */
+  async measurePages() {
+    if (this.closed) return;
+    for (let n = 2; n <= this.doc.pages;) {
+      const batch = [];
+      for (; n <= this.doc.pages && batch.length < 25; n++) if (!this.pageView(n).pdfPage) batch.push(n);
+      const pages = await Promise.all(batch.map((k) => this.doc.pdf.getPage(k).catch(() => null)));
+      if (this.closed) return;
+      pages.forEach((page, i) => { const view = this.pageView(batch[i]); if (page && !view.pdfPage) view.setPdfPage(page); });
+      await idle();
+      if (this.closed) return;
+    }
   }
   restore({ page = 1, rotation, scale, hash, scrollMode, spreadMode }) {
     if (rotation) this.viewer.pagesRotation = rotation;
@@ -95,7 +151,13 @@ export class View {
     this.placed = slot;
     this.box.dataset.slot = slot ?? "none";
     this.box.inert = !slot;
-    if (slot) requestAnimationFrame(() => { if (!this.closed) this.viewer.update(); });
+    if (slot) { this.hiddenAt = 0; requestAnimationFrame(() => { if (!this.closed) this.viewer.update(); }); } else { this.hiddenAt = Date.now(); setTimeout(restViews, REST + 100); }
+  }
+  /** Lets the drawn pages go. They are drawn again when the view is shown. */
+  rest() {
+    this.hiddenAt = 0;
+    for (const page of this.viewer.getCachedPageViews()) page.reset();
+    if (this.doc.tabs.every((tab) => !tab.view.placed)) this.doc.pdf.cleanup(true).catch(() => {}); // it refuses while something is being drawn
   }
   focus() { this.box.focus({ preventScroll: true }); }
   destroy() {
@@ -103,6 +165,7 @@ export class View {
     views.delete(this);
     this.savePosition.cancel();
     this.resizer.disconnect();
+    this.words.destroy();
     this.viewer.setDocument(null);
     this.links.setDocument(null);
     this.stop.abort();

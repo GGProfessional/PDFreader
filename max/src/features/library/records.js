@@ -21,7 +21,7 @@ onFlush(writeAll);
 const tell = debounce(() => emit("library-change"), 30);
 export function changed(record, show = true) { dirty.add(record.id); writeSoon(); if (show) tell(); }
 export function saveList(name) { db.set("library-lists", name, lists[name]); tell(); }
-export const nameOf = (record) => record.title || record.name.replace(/\.pdf$/i, "");
+export const nameOf = (record) => record.title || record.name.replace(/\.pdf$/i, "") || record.name;
 export const progressOf = (record) => (record.finished ? 1 : record.pages > 1 ? Math.min(1, (record.page - 1) / (record.pages - 1)) : 0);
 /** A document the person never went past the first page of counts as not started. */
 export const statusOf = (record) => (record.finished ? "finished" : record.page > 1 || record.read.length > 1 ? "reading" : "unread");
@@ -43,8 +43,9 @@ on("doc-ready", async ({ doc }) => {
   const record = records.get(doc.id);
   if (!record) return;
   const { info } = await doc.pdf.getMetadata().catch(() => ({}));
+  if (doc.closed) return;
   const word = (value) => (typeof value === "string" ? value.trim().slice(0, 300) : "");
-  record.info = { title: word(info?.Title), author: word(info?.Author) };
+  record.info = doc.locked ? { title: "", author: "" } : { title: word(info?.Title), author: word(info?.Author) }; // what a locked file says is not kept
   changed(record);
   // No picture of locked files: it would show their first page without the password.
   if (doc.locked) { await db.delete("covers", doc.id); return tell(); }
@@ -52,7 +53,7 @@ on("doc-ready", async ({ doc }) => {
   await idle();
   if (doc.closed) return;
   const canvas = await renderPage(doc, 1, { width: 340 }).catch(() => null);
-  if (canvas) { await db.set("covers", doc.id, canvas.toDataURL("image/jpeg", 0.8)); tell(); }
+  if (canvas && records.has(doc.id)) { await db.set("covers", doc.id, canvas.toDataURL("image/jpeg", 0.8)); tell(); }
 });
 on("page-change", ({ tab, page }) => {
   const record = records.get(tab.doc.id);

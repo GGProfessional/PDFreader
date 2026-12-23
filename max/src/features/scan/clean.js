@@ -113,7 +113,7 @@ export async function cleanForm() {
     fields: [
       { name: "straighten", label: "Straighten", type: "checkbox", value: true },
       { name: "shadows", label: "Remove shadows", type: "checkbox", value: true },
-      { name: "look", label: "Look", type: "radio", options: [["grey", "Grey"], ["black", "Black and white"], ["colour", "Colour"]] },
+      { name: "look", label: "Look", type: "radio", options: [["grey", "Gray"], ["black", "Black and white"], ["colour", "Color"]] },
       { name: "ink", label: "Darker ink", type: "range", min: 0, max: 100, value: 50 },
       { name: "pages", label: "Pages", placeholder: `All ${doc.pages}`, hint: "Leave empty for all, or write 1-5, 8" },
     ],
@@ -121,7 +121,7 @@ export async function cleanForm() {
   });
   if (!options) return;
   const bytes = await cleanPdf(doc, parsePages(options.pages, doc.pages), options, rotation);
-  if (bytes) { await openBytes(bytes, `${doc.baseName} (clean).pdf`); toast("This is the clean copy. Use “Save a copy” to keep it."); }
+  if (bytes) { await openBytes(bytes, `${doc.baseName} (clean).pdf`, doc.password !== undefined ? { password: doc.password } : { secret: doc.locked }); toast("This is the clean copy. Use “Save a copy” to keep it."); }
 }
 export function cleanPdf(doc, pages, options, rotation = 0) {
   return working(`Cleaning ${plural(pages.length, "page")}…`, async (step, signal) => {
@@ -142,6 +142,7 @@ export function cleanPdf(doc, pages, options, rotation = 0) {
       }
       drawn.width = canvas.width = 0;
     }
+    if (doc.password !== undefined) pdf.encrypt({ userPassword: doc.password, ownerPassword: doc.password }); // a copy of a locked file stays locked
     return pdf.save();
   });
 }

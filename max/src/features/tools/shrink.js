@@ -1,12 +1,13 @@
 /* Making files smaller, and pages as pictures (compress, grayscale). */
 import { app, dialog, el, exportPdf, formatSize, openBytes, renderPage, saveFile, toast, working } from "../../core/api.js";
-import { blobBytes, breathe, createPdf, each, edit, pageForm, removeUnused, samePassword, toBlob, toBytes, withLoaded } from "./engine.js";
+import { addOutline, blobBytes, breathe, createPdf, each, edit, moveOutline, pageForm, readOutline, removeUnused, samePassword, toBlob, toBytes, withLoaded } from "./engine.js";
 import { fontFor, hiddenText } from "./words.js";
 
 /** Makes a new PDF in which every page is a picture. options: { dpi, quality, gray, text, list } */
 async function asPictures(doc, { dpi, quality, gray, text }, step, signal) {
   const made = await createPdf(), kind = text ? await fontFor(made.pdf, made.lib, "Helvetica") : null;
   let lost = 0;
+  const work = await edit(doc), contents = readOutline(work.pdf, work.lib), before = work.pdf.getPages(), places = new Map();
   await withLoaded(await exportPdf(doc), doc.password, async (pdf) => {
     for (let n = 1; n <= pdf.numPages; n++) {
       signal.throwIfAborted();
@@ -16,12 +17,14 @@ async function asPictures(doc, { dpi, quality, gray, text }, step, signal) {
       const canvas = await renderPage({ pdf }, n, { scale, intent: "print" });
       if (gray) grayscale(canvas);
       const page = made.pdf.addPage([port.width, port.height]);
+      if (before[n - 1]) places.set(before[n - 1].ref, page.ref);
       page.drawImage(await made.pdf.embedJpg(await blobBytes(await toBlob(canvas, "image/jpeg", quality))), { x: 0, y: 0, width: port.width, height: port.height });
       canvas.width = canvas.height = 0;
       if (kind) lost += hiddenText(page, made.lib, kind, (await source.getTextContent()).items, port);
       source.cleanup();
     }
   });
+  addOutline(made.pdf, made.lib, moveOutline(contents, places, true));
   return { made, lost };
 }
 function grayscale(canvas) {
@@ -32,12 +35,12 @@ function grayscale(canvas) {
   pen.globalCompositeOperation = "source-over";
 }
 export async function grayPages() {
-  const v = await pageForm({ title: "Turn grey", submit: "Turn grey", intro: "Every page becomes a grey picture. Links and form fields do not work in the copy.", fields: [{ name: "dpi", label: "Sharpness", type: "select", value: 200, options: [[150, "Normal"], [200, "Good"], [300, "Best (large file)"]] }, { name: "text", label: "Keep the text searchable", type: "checkbox", value: true, hint: "Works for Western letters." }] });
+  const v = await pageForm({ title: "Turn gray", submit: "Turn gray", intro: "Every page becomes a gray picture. Links and form fields do not work in the copy.", fields: [{ name: "dpi", label: "Sharpness", type: "select", value: 200, options: [[150, "Normal"], [200, "Good"], [300, "Best (large file)"]] }, { name: "text", label: "Keep the text searchable", type: "checkbox", value: true, hint: "Works for Western letters." }] });
   if (!v) return;
   const { doc } = app;
-  return working("Turning grey…", async (step, signal) => { const { made } = await asPictures(doc, { ...v, quality: 0.85, gray: true }, step, signal); return hand(await toBytes(made, { lock: samePassword(doc) }), doc, "grey"); });
+  return working("Turning gray…", async (step, signal) => { const { made } = await asPictures(doc, { ...v, quality: 0.85, gray: true }, step, signal); return hand(await toBytes(made, { lock: samePassword(doc) }), doc, "gray"); });
 }
-async function hand(bytes, doc, suffix) { const tab = await openBytes(bytes, `${doc.baseName} (${suffix}).pdf`, doc.password !== undefined ? { password: doc.password } : {}); toast("This is a new copy. Press Ctrl+S to save it."); return tab; }
+async function hand(bytes, doc, suffix) { const tab = await openBytes(bytes, `${doc.baseName} (${suffix}).pdf`, doc.password !== undefined ? { password: doc.password } : { secret: doc.locked }); toast("This is a new copy. Press Ctrl+S to save it."); return tab; }
 
 /** Packs data that is not packed, keeps one of each identical font or picture, and drops what is not used. Nothing visible changes. */
 export async function tidy({ pdf, lib }) {

@@ -11,7 +11,9 @@ let mode = null; // "highlight" and so on: marks every text that is selected fro
 function markText(selection, type, color) {
   if (color) setLook(type, { color });
   const group = selection.parts.length > 1 ? uid() : undefined;
-  add(selection.doc, selection.parts.map(({ page, rects }) => make(type, page, { rects, text: selection.text, ...(group ? { group } : {}) })));
+  // Text that runs up or down the page and is read with the view turned: lines go below it as the reader sees it.
+  const turn = selection.view.viewer.pagesRotation, tall = (rects) => rects.reduce((sum, [x1, y1, x2, y2]) => sum + y2 - y1 - x2 + x1, 0) > 0;
+  add(selection.doc, selection.parts.map(({ page, rects }) => make(type, page, { rects, text: selection.text, ...(turn % 180 && tall(rects) !== !!((selection.view.pageView(page).pdfPage?.rotate ?? 0) % 180) ? { turn } : {}), ...(group ? { group } : {}) })));
   clearSelection();
 }
 const textCommand = (type, title, label, name, keys, order) => ({

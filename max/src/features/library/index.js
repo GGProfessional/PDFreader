@@ -22,7 +22,7 @@ export default {
     );
     panel({ id: "notes", title: "Notes", icon: "note", side: "right", order: 1, when: "always", keys: "N", ribbon: "study", ribbonOrder: 1, keywords: "notebook write markdown", mount: async (root) => (await panelCode()).mountNotes(root), show: async () => (await panelCode()).showNotes() });
     command(...all(
-      { id: "library-stats", title: "Reading statistics", label: "Statistics", icon: "library-chart", ribbon: "study", order: 60, keywords: "streak goal time achievements heat map", run: async () => (app.tab ? (await stats()).openStats() : (await home()).show("stats")) },
+      { id: "library-stats", title: "Reading statistics", label: "Reading statistics", icon: "library-chart", ribbon: "study", order: 60, keywords: "streak goal time achievements heat map", run: async () => (app.tab ? (await stats()).openStats() : (await home()).show("stats")) },
       { id: "library-favorite", title: "Favorite this PDF", icon: "star", when: "doc", checked: () => record()?.favorite, run: async () => (await actions()).toggleFavorite(record()) },
       { id: "library-organise", title: "Tags and collections of this PDF", icon: "library-folder", when: "doc", run: async () => (await actions()).organise([record()]) },
       { id: "library-details", title: "Details of this PDF", icon: "list", when: "doc", keywords: "info properties author size", run: async () => (await actions()).details(record()) },
@@ -46,8 +46,8 @@ export default {
     selectionAction({ id: "library-note", title: "Add to notes", icon: "note", main: true, order: 20, run: ({ text, doc, page }) => { emit("note-add", { text, doc, page }); getSelection().removeAllRanges(); } });
     on("note-add", async (data) => (await panelCode()).receive(data));
 
-    // A backup dropped on the window
-    on("open-other", async (files) => { const file = files.find(({ name }) => /\.json$/i.test(name)); if (file) (await backups()).restore(file); });
+    // Backups dropped on the window
+    on("open-other", async (files) => { for (const file of files.filter(({ name }) => /\.json$/i.test(name))) await (await backups()).restore(file); });
 
     paletteSource((query) => {
       if (query.length < 2) return [];

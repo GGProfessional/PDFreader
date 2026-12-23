@@ -1,5 +1,5 @@
 /* What can be done with documents in the library, and workspaces. */
-import { app, closeTab, confirmBox, db, desktop, dialog, el, emit, forgetFile, formatSize, formBox, openFile, openMenu, pickFiles, plural, reopen, showTab, splitWith, toast, uid } from "../../core/api.js";
+import { app, closeTab, duplicateTab, confirmBox, db, desktop, dialog, el, emit, forgetFile, formatSize, formBox, openFile, openMenu, pickFiles, plural, reopen, showTab, splitWith, toast, uid } from "../../core/api.js";
 import { changed, lists, nameOf, openDocument, records, saveList, tagsInUse } from "./records.js";
 import { notesLoaded, notesOf, removeNote } from "./notes-data.js";
 import { days, formatTime } from "./tracker.js";
@@ -119,7 +119,7 @@ export async function details(record) {
   const answer = await dialog({ title: nameOf(record), wide: true, body: el("div", { className: "library-details" }, cover && el("img", { src: cover, alt: "First page" }), el("dl", {}, ...rows.filter(([, value]) => value).flatMap(([name, value]) => [el("dt", { textContent: name }), el("dd", { textContent: value })]))), actions: [["Rename", "rename"], ["Tags and collections", "organise"], ["Open", "open", { primary: true }]] });
   if (answer === "rename") rename(record); else if (answer === "organise") organise([record]); else if (answer === "open") openDocument(record.id);
 }
-export function setFinished(list, on) { for (const record of list) { record.finished = on ? Date.now() : null; if (!on && record.page >= record.pages) record.page = 1; changed(record); } }
+export function setFinished(list, on) { for (const record of list) { record.finished = on ? record.finished || Date.now() : null; if (!on && record.page >= record.pages) record.page = 1; changed(record); } }
 export function documentMenu(owner, record) {
   openMenu(owner, [["Open", () => openDocument(record.id)], record.page > 1 && ["Open from the first page", () => openDocument(record.id, 1)], !!app.tab && ["Open beside the current PDF", async () => { const before = app.tab; const tab = await openDocument(record.id); if (tab && before && tab !== before) { showTab(before); splitWith(tab); } }], null,
     [record.favorite ? "Remove from favorites" : "Add to favorites", () => toggleFavorite(record)], ["Tags and collections", () => organise([record])], ["Rename", () => rename(record)], [record.finished ? "Mark as not finished" : "Mark as finished", () => setFinished([record], !record.finished)], ["Details", () => details(record)], null, ["Remove from library", () => remove([record.id])]].filter((item) => item !== false));
@@ -128,7 +128,11 @@ export async function openRandom() {
   const list = [...records.values()].filter((record) => record !== records.get(app.doc?.id));
   const unread = list.filter((record) => !record.finished), from = unread.length ? unread : list;
   if (!from.length) return toast("There is nothing else in your library yet.");
-  await openDocument(from[Math.floor(Math.random() * from.length)].id);
+  while (from.length) { // a file that is gone is no surprise worth having: take another one
+    const [{ id }] = from.splice(Math.floor(Math.random() * from.length), 1);
+    if (app.docs.has(id) || await isThere(id)) return openDocument(id);
+  }
+  toast("None of the other PDFs in your library is available any more.");
 }
 
 /* ---- Workspaces: { id, name, created, tabs: [{ id, name, page }] } */
@@ -148,13 +152,18 @@ export async function openWorkspace(workspace, { alone = false } = {}) {
   const before = alone ? [...app.tabs] : [], opened = [], lost = [];
   for (const { id, name, page } of workspace.tabs) {
     const known = app.docs.get(id);
-    if (known) { showTab(known.tabs[0]); known.tabs[0].view.goTo(page); opened.push(known.tabs[0]); continue; }
+    if (known) { // open already; a second view of the same file gets a tab of its own again
+      let tab = known.tabs.find((other) => !opened.includes(other));
+      if (tab) { if (page && tab.view.page !== page) { showTab(tab); tab.view.goTo(page); } } else tab = duplicateTab(known.tabs[0], { background: true, page });
+      opened.push(tab);
+      continue;
+    }
     const tab = await reopen(id, { page, background: opened.length > 0, quiet: true });
-    if (tab) opened.push(tab); else lost.push(name);
+    if (tab) opened.push(tab); else if (!(await isThere(id))) lost.push(name);
   }
-  for (const tab of before) if (!opened.includes(tab)) await closeTab(tab);
+  if (opened.length) for (const tab of before) if (!opened.includes(tab)) await closeTab(tab);
   if (opened[0]) showTab(opened[0]);
-  if (lost.length) toast(`Not available any more: ${lost.join(", ")}`, { ms: 7000 });
+  if (lost.length) toast(`Not available any more: ${lost.slice(0, 5).map((name) => (name.length > 60 ? `${name.slice(0, 58)}…` : name)).join(", ")}${lost.length > 5 ? ` and ${lost.length - 5} more` : ""}`, { ms: 7000 });
 }
 export function workspaceMenu(owner, workspace) {
   openMenu(owner, [["Open", () => openWorkspace(workspace)], ["Open and close the other tabs", () => openWorkspace(workspace, { alone: true })], null,

@@ -1,6 +1,6 @@
 /* Tools that change which pages there are, and their size and place. */
 import { app, clamp, clearSelection, dialog, el, emptyNote, formBox, iconButton, outlineOf, parsePages, plural, setTool, toast, tool, working } from "../../core/api.js";
-import { addOutline, blobBytes, breathe, checkPages, copyInto, createPdf, edit, finish, flatten, openForEdit, pad, pageForm, pagesField, pickPdfs, problem, rebuildForm, samePassword, saveZip, seen, setPages, toBytes, transform } from "./engine.js";
+import { addOutline, blobBytes, breathe, checkNumbers, checkPages, copyInto, createPdf, edit, finish, flatten, moveOutline, openForEdit, pad, pageForm, pagesField, pickPdfs, problem, readOutline, rebuildForm, samePassword, saveZip, seen, setPages, toBytes, transform } from "./engine.js";
 
 const here = () => String(app.view.page);
 export const SIZES = { A4: [595.28, 841.89], Letter: [612, 792], Legal: [612, 1008], A3: [841.89, 1190.55], A5: [419.53, 595.28] };
@@ -39,7 +39,7 @@ const MM = 72 / 25.4;
 const cropNote = "The cut parts are hidden, not erased. To remove them for good, use Compress with “Turn pages into pictures” afterwards.";
 export async function cropMargins() {
   const field = (name, label) => ({ name, label, type: "number", value: 10, min: 0, step: 1 });
-  const choice = await pageForm({ title: "Crop by margins", submit: "Crop", intro: cropNote, fields: [field("top", "Top (mm)"), field("bottom", "Bottom (mm)"), field("left", "Left (mm)"), field("right", "Right (mm)"), pagesField()], check: (v) => (["top", "bottom", "left", "right"].some((side) => !(v[side] >= 0)) ? "Enter a number of millimetres, 0 or more." : null) });
+  const choice = await pageForm({ title: "Crop by margins", submit: "Crop", intro: cropNote, fields: [field("top", "Top (mm)"), field("bottom", "Bottom (mm)"), field("left", "Left (mm)"), field("right", "Right (mm)"), pagesField()], check: (v) => (["top", "bottom", "left", "right"].some((side) => !(v[side] >= 0)) ? "Enter a number of millimeters, 0 or more." : null) });
   if (!choice) return;
   const margins = Object.fromEntries(["top", "bottom", "left", "right"].map((side) => [side, choice[side] * MM]));
   return transform("Cropping…", "cropped", ({ pdf }) => { for (const n of choice.list) trim(pdf.getPage(n - 1), margins); });
@@ -79,7 +79,7 @@ export async function resizePages() {
     { name: "size", label: "Paper", type: "select", options: Object.keys(SIZES).map((name) => [name, name]) },
     { name: "margin", label: "Margin (mm)", type: "number", value: 0, min: 0, max: 60 }, pagesField()] });
   if (!choice) return;
-  return transform("Changing the size…", choice.size, ({ pdf }) => {
+  return transform("Changing the size…", choice.size, ({ pdf, lib }) => {
     for (const n of choice.list) {
       const page = pdf.getPage(n - 1), box = page.getCropBox();
       let [w, h] = SIZES[choice.size];
@@ -89,6 +89,7 @@ export async function resizePages() {
       page.scaleAnnotations(k, k);
       // Moving the paper instead of what is on it keeps links and comments in place.
       const x = box.x * k - (w - box.width * k) / 2, y = box.y * k - (h - box.height * k) / 2;
+      page.node.delete(lib.PDFName.of("UserUnit")); // would make the paper another size again
       for (const set of ["setMediaBox", "setCropBox", "setBleedBox", "setTrimBox", "setArtBox"]) page[set](x, y, w, h);
     }
   });
@@ -96,17 +97,23 @@ export async function resizePages() {
 
 /** Draws source pages into the cells of new sheets. cells: [[pageIndex or null, x, y, w, h], ...] per sheet */
 async function impose(work, sheets, size, step, signal) {
-  const { pdf, lib, doc } = work;
+  const { pdf, lib, doc } = work, contents = readOutline(pdf, lib);
   flatten(pdf, lib);
-  const pages = pdf.getPages();
+  const pages = pdf.getPages(), places = new Map();
   for (const page of pages) if (!page.node.Contents()) page.node.set(lib.PDFName.of("Contents"), pdf.context.register(pdf.context.stream("")));
   const made = await createPdf();
-  const embedded = await made.pdf.embedPages(pages, pages.map((page) => { const { x, y, width, height } = page.getCropBox(); return { left: x, bottom: y, right: x + width, top: y + height }; }));
+  const embedded = [];
+  for (let i = 0; i < pages.length; i += 50) {
+    step((i / pages.length) * 0.5, `Page ${i + 1} of ${pages.length}`); await breathe(); signal.throwIfAborted();
+    const some = pages.slice(i, i + 50);
+    embedded.push(...await made.pdf.embedPages(some, some.map((page) => { const { x, y, width, height } = page.getCropBox(); return { left: x, bottom: y, right: x + width, top: y + height }; })));
+  }
   for (const [s, cells] of sheets.entries()) {
-    if (s % 20 === 0) { step(s / sheets.length, `Sheet ${s + 1} of ${sheets.length}`); await breathe(); signal.throwIfAborted(); }
+    if (s % 20 === 0) { step(0.5 + (s / sheets.length) * 0.5, `Sheet ${s + 1} of ${sheets.length}`); await breathe(); signal.throwIfAborted(); }
     const sheet = made.pdf.addPage(size);
     for (const [index, x, y, w, h, line] of cells) {
       if (index === null) continue;
+      places.set(pages[index].ref, sheet.ref);
       const { width, height, turn } = seen(pages[index]);
       const k = Math.min(w / width, h / height), left = x + (w - width * k) / 2, bottom = y + (h - height * k) / 2;
       const [ox, oy] = { 0: [0, 0], 90: [0, height], 180: [width, height], 270: [width, 0] }[turn] ?? [0, 0];
@@ -114,6 +121,7 @@ async function impose(work, sheets, size, step, signal) {
       if (line) sheet.drawRectangle({ x: left, y: bottom, width: width * k, height: height * k, borderColor: lib.grayscale(0.7), borderWidth: 0.5 });
     }
   }
+  addOutline(made.pdf, made.lib, moveOutline(contents, places, true));
   return { pdf: made.pdf, lib: made.lib, doc };
 }
 export async function pagesPerSheet() {
@@ -136,7 +144,7 @@ export async function pagesPerSheet() {
       if (!at) sheets.push([]);
       sheets.at(-1).push([n - 1, edge + (at % columns) * (cw + gap), h - edge - ch - Math.floor(at / columns) * (ch + gap), cw, ch, choice.line]);
     });
-    return finish(await impose(work, sheets, [w, h], step, signal), `${choice.count} per sheet`);
+    return finish(await impose(work, sheets, [w, h], step, signal), `${choice.count} per sheet`, { signal });
   });
 }
 /** The order of pages for a folded booklet: [[left, right], ...], front and back of each sheet; null is an empty page. */
@@ -152,12 +160,12 @@ export async function booklet() {
   return working("Making the booklet…", async (step, signal) => {
     const work = await edit(doc), [h, w] = SIZES[choice.size], edge = 14;
     const sheets = bookletOrder(work.pdf.getPageCount()).map(([left, right]) => [[left, edge, edge, w / 2 - 2 * edge, h - 2 * edge], [right, w / 2 + edge, edge, w / 2 - 2 * edge, h - 2 * edge]]);
-    return finish(await impose(work, sheets, [w, h], step, signal), "booklet");
+    return finish(await impose(work, sheets, [w, h], step, signal), "booklet", { signal });
   });
 }
 
 /* ---- Putting files together */
-/** Joins page lists of several open PDFs. parts: [{ pdf, title, pages: [numbers] }] */
+/** Joins page lists of several open PDFs. Their own contents lists come along, each below the name of its file. parts: [{ pdf, title, pages: [numbers] }] */
 async function join(parts, { step, signal, outline = true }) {
   const made = await createPdf(), entries = [];
   for (const [i, part] of parts.entries()) {
@@ -166,12 +174,14 @@ async function join(parts, { step, signal, outline = true }) {
     signal.throwIfAborted();
     const copies = await copyInto(made, part.pdf, part.pages.map((n) => n - 1));
     for (const page of copies) made.pdf.addPage(page);
-    if (copies[0]) entries.push([part.title, copies[0].ref]);
+    if (copies[0]) entries.push({ title: part.title, page: copies[0].ref, kids: moveOutline(readOutline(part.pdf, made.lib), placesOf(part.pdf, part.pages, copies)) });
   }
   rebuildForm(made.pdf, made.lib, parts.map((part) => part.pdf));
-  if (outline && entries.length > 1) addOutline(made.pdf, made.lib, entries);
+  if (outline) addOutline(made.pdf, made.lib, entries.length > 1 ? entries : entries[0]?.kids ?? []);
   return made;
 }
+/** Which page object became which copy. */
+function placesOf(pdf, numbers, copies) { const all = pdf.getPages(); return new Map(numbers.map((n, i) => [all[n - 1].ref, copies[i].ref])); }
 const nameOf = (name) => name.replace(/\.pdf$/i, "");
 
 export async function merge(files = null) {
@@ -192,13 +202,13 @@ export async function merge(files = null) {
     count();
   };
   const count = () => { error.textContent = ""; let total = 0; for (const row of rows) total += checkPages(row.range, row.count) ? 0 : pagesOf(row).length; note.textContent = rows.length ? `${plural(rows.length, "file")}, ${plural(total, "page")}` : ""; };
-  const add = async (chosen) => { for (const file of chosen) { try { const work = await openForEdit(await blobBytes(file), file.name); rows.push({ name: file.name, title: nameOf(file.name), pdf: work.pdf, count: work.pdf.getPageCount(), range: "", locked: work.password }); draw(); } catch (e) { if (e.name !== "AbortError") error.textContent = e.friendly ?? "This file could not be added."; } } };
-  const addTab = async (doc) => { try { const work = await edit(doc); rows.push({ name: doc.name, title: doc.baseName, pdf: work.pdf, count: work.pdf.getPageCount(), range: "" }); draw(); } catch (e) { console.error(e); error.textContent = `“${doc.name}” could not be added.`; } };
+  const add = async (chosen) => { for (const file of chosen) { try { const work = await openForEdit(await blobBytes(file), file.name); rows.push({ name: file.name, title: nameOf(file.name), pdf: work.pdf, count: work.pdf.getPageCount(), range: "", locked: !!work.password }); draw(); } catch (e) { if (e.name !== "AbortError") error.textContent = e.friendly ?? "This file could not be added."; } } };
+  const addTab = async (doc) => { try { const work = await edit(doc); rows.push({ doc, name: doc.name, title: doc.baseName, pdf: work.pdf, count: work.pdf.getPageCount(), range: "", locked: doc.locked }); draw(); } catch (e) { console.error(e); error.textContent = `“${doc.name}” could not be added.`; } };
   draw();
   const open = [...app.docs.values()];
   if (files) add(files); else if (app.doc) addTab(app.doc);
   const outline = el("input", { type: "checkbox", checked: true });
-  const go = await dialog({ title: "Merge PDFs", wide: true, body: [list, error, el("div", { className: "row" }, el("button", { type: "button", className: "button", textContent: "Add files", onclick: async () => add(await pickPdfs()) }), open.length > 0 && el("button", { type: "button", className: "button", textContent: open.length === 1 ? "Add the open file" : "Add all open files", onclick: async () => { for (const doc of open) if (!rows.some((row) => row.name === doc.name)) await addTab(doc); } }), note), el("label", { className: "field checkbox" }, el("span", { className: "label", textContent: "Add a contents list" }), outline, el("small", { textContent: "One entry for each file." }))],
+  const go = await dialog({ title: "Merge PDFs", wide: true, body: [list, error, el("div", { className: "row" }, el("button", { type: "button", className: "button", textContent: "Add files", onclick: async () => add(await pickPdfs()) }), open.length > 0 && el("button", { type: "button", className: "button", textContent: open.length === 1 ? "Add the open file" : "Add all open files", onclick: async () => { for (const doc of open) if (!rows.some((row) => row.doc === doc)) await addTab(doc); } }), note), el("label", { className: "field checkbox" }, el("span", { className: "label", textContent: "Add a contents list" }), outline, el("small", { textContent: "One entry for each file, with its own contents below." }))],
     actions: [["Cancel"], ["Merge", () => {
       const bad = rows.find((row) => checkPages(row.range, row.count));
       if (bad) { error.textContent = `${bad.name}: ${checkPages(bad.range, bad.count)}`; return undefined; }
@@ -208,7 +218,7 @@ export async function merge(files = null) {
   if (!go) return;
   return working("Merging…", async (step, signal) => {
     const made = await join(rows.map((row) => ({ pdf: row.pdf, title: row.title, pages: pagesOf(row) })), { step, signal, outline: outline.checked });
-    return finish(made, "", { name: "Merged.pdf", message: "Merged. Press Ctrl+S to save the new file." });
+    return finish(made, "", { secret: rows.some((row) => !!row.locked), signal, name: "Merged.pdf", message: `Merged. ${rows.some((row) => row.locked) ? "The new file has no password. " : ""}Press Ctrl+S to save the new file.` });
   });
 }
 const pagesOf = (row) => parsePages(row.range, row.count);
@@ -219,12 +229,15 @@ export async function interleave() {
     { name: "turn", label: "The backs start with the last page", type: "checkbox", value: true, hint: "This is so when you turned over the whole stack." }], check: (v) => (!v.front.length || !v.back.length ? "Choose both files." : null) });
   if (!choice) return;
   const [front, back] = [await openForEdit(await blobBytes(choice.front[0]), choice.front[0].name), await openForEdit(await blobBytes(choice.back[0]), choice.back[0].name)];
-  return working("Combining…", async () => {
+  return working("Combining…", async (step, signal) => {
     const made = await createPdf();
     const a = await copyInto(made, front.pdf, front.pdf.getPageIndices()), b = await copyInto(made, back.pdf, back.pdf.getPageIndices());
+    signal.throwIfAborted();
     if (choice.turn) b.reverse();
     for (let i = 0; i < Math.max(a.length, b.length); i++) for (const page of [a[i], b[i]]) if (page) made.pdf.addPage(page);
-    return finish(made, "", { name: `${nameOf(choice.front[0].name)} (combined).pdf`, message: a.length === b.length ? undefined : `The files have ${a.length} and ${b.length} pages, so check the end.` });
+    rebuildForm(made.pdf, made.lib, [front.pdf, back.pdf]);
+    const secret = !!(front.password || back.password), notes = [a.length !== b.length && `The files have ${a.length} and ${b.length} pages, so check the end.`, secret && "The new file has no password."].filter(Boolean);
+    return finish(made, "", { secret, signal, name: `${nameOf(choice.front[0].name)} (combined).pdf`, message: notes.length ? notes.join(" ") : undefined });
   });
 }
 
@@ -245,7 +258,7 @@ export async function split() {
   } });
   if (!choice) return;
   return working("Splitting…", async (step, signal) => {
-    const { pdf } = await edit(doc), last = pdf.getPageCount(), all = Array.from({ length: last }, (_, i) => i + 1);
+    const { pdf, lib } = await edit(doc), last = pdf.getPageCount(), all = Array.from({ length: last }, (_, i) => i + 1), contents = readOutline(pdf, lib);
     let parts = [];
     if (choice.how === "every") for (let i = 0; i < last; i += choice.every) parts.push({ pages: all.slice(i, i + choice.every) });
     if (choice.how === "ranges") parts = choice.ranges.split(";").filter((s) => s.trim()).map((text) => ({ pages: parsePages(text, last) }));
@@ -253,11 +266,13 @@ export async function split() {
     const files = {}, lock = samePassword(doc);
     const make = async (pages) => {
       const made = await createPdf();
-      for (const page of await copyInto(made, pdf, pages.map((n) => n - 1))) made.pdf.addPage(page);
+      const copies = await copyInto(made, pdf, pages.map((n) => n - 1));
+      for (const page of copies) made.pdf.addPage(page);
       rebuildForm(made.pdf, made.lib, [pdf]);
+      if (contents.length) addOutline(made.pdf, made.lib, moveOutline(contents, placesOf(pdf, pages, copies)));
       return toBytes(made, { lock });
     };
-    const name = (i, count, pages, title) => `${doc.baseName.replace(/[\\/:*?"<>|]+/g, " ")} ${pad(i + 1, count)}${title ? ` ${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 60)}` : ` (page${pages.length > 1 ? "s" : ""} ${pages.length > 1 ? `${pages[0]}-${pages.at(-1)}` : pages[0]})`}.pdf`;
+    const name = (i, count, pages, title) => `${doc.baseName.replace(/[\\/:*?"<>|]+/g, " ")} ${pad(i + 1, count)}${title ? ` ${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 60)}` : ` (page${pages.length > 1 ? "s" : ""} ${span(pages)})`}.pdf`;
     let tooLarge = 0;
     if (choice.how === "size") { // grows each part by estimate, then cuts it back until it fits
       const limit = choice.size * 1e6, made = [];

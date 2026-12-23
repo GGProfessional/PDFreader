@@ -1,10 +1,12 @@
 /*
  * Compares Folio Max with the minimal Folio 1.0 on this computer: same Electron, same files, same conditions, fresh data for every run.
- * Usage: node test/bench.mjs <folder of Folio 1.0, built> [--runs 3] [--json file] [--skip-big]
+ * Usage: node test/bench.mjs <folder of Folio 1.0, built> [--runs 3] [--json file] [--skip-big] [--skip-tabs]
+ * Folio Max runs as it is built, with every feature in it. FOLIO_DIST=<folder> measures another build.
  *
- * "Drawn" means that the page can be seen and its text can be selected.
+ * "Drawn" means that the page can be seen and its text can be selected. "Seen" means that there is a picture of the page.
+ * Electron's sandbox does not run as root: use another account, such as `runuser -u nobody -- env HOME=/some/folder xvfb-run -a node test/bench.mjs ...`.
  */
-import { closeSync, openSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { randomFillSync } from "node:crypto";
 import { join, resolve } from "node:path";
 import { report } from "./fixtures.mjs";
@@ -50,10 +52,22 @@ function writeBig(path) {
   closeSync(file);
 }
 
+const features = existsSync(join(root, "src/features")) ? readdirSync(join(root, "src/features")).filter((name) => existsSync(join(root, "src/features", name, "index.js"))).length : "all";
 const results = {};
 const note = (what, name, ms) => ((results[what] ??= {})[name] ??= []).push(ms);
 /** Resolves with the time at which a document is drawn. Checked in the page, on every frame. */
 const drawn = (page, ui, name) => page.waitForFunction(([title, spans, want]) => document.querySelector(title)?.textContent.replace(/\.pdf$/, "") === want && document.querySelector(spans) && Date.now(), [ui.name, ui.drawn, name], { polling: "raf", timeout: 60_000 }).then((h) => h.jsonValue());
+/** Resolves with the time at which the page can be seen: the page itself, or the picture that Folio Max keeps of it. */
+const seen = (page) => page.waitForFunction(() => document.querySelector(".page canvas:not([hidden]), .last-look img") && Date.now(), null, { polling: "raf", timeout: 60_000 }).then((h) => h.jsonValue());
+/** Scrolls for four seconds, like a person with a good mouse. Resolves with the time of the slowest frame in a hundred. */
+const scroll = (page) => page.evaluate(() => new Promise((done) => {
+  const box = document.querySelector(".view-box[data-slot=full]"), times = [];
+  let last = 0;
+  const step = (now) => { if (last) times.push(now - last); last = now; box.scrollTop += 60; if (times.length < 240) requestAnimationFrame(step); else done(times.sort((a, b) => a - b)[237]); };
+  requestAnimationFrame(step);
+}));
+/** The memory of all processes of the app, in MB. */
+const memory = (app) => app.evaluate(({ app: electron }) => electron.getAppMetrics().reduce((sum, { memory: { workingSetSize } }) => sum + workingSetSize, 0) / 1024);
 /** Opens a file like a double-click in the file manager while the app runs. Resolves with the time it took. */
 async function openWhileRunning(app, page, ui, path, name) {
   const started = await app.evaluate(({ app: electron }, file) => { const now = Date.now(); electron.emit("second-instance", {}, ["folio", file], "/"); return now; }, path);
@@ -83,7 +97,7 @@ for (let run = 0; run < runs; run++) for (const [name, ui] of Object.entries(APP
   const data = tempFolder();
   let started = Date.now();
   let { app, page } = await launchApp(ui.folder, data, [], ui.ready);
-  if (run === 0) console.log(name, await page.evaluate(() => navigator.userAgent.match(/Electron\S+/)[0]));
+  if (run === 0) console.log(name, await page.evaluate(() => navigator.userAgent.match(/Electron\S+/)[0]), ui.tabs ? `with ${features} groups of features` : "");
   await app.close(); // the first start fills the caches; people start an app many times
   started = Date.now();
   ({ app, page } = await launchApp(ui.folder, data, [], ui.ready));
@@ -111,7 +125,9 @@ for (let run = 0; run < runs; run++) for (const [name, ui] of Object.entries(APP
 
   started = Date.now(); // a double-click on a known file with the app closed
   ({ app, page } = await launchApp(ui.folder, data, [long], ui.ready));
-  note("Start with a known 1,000-page file, until drawn", name, (await drawn(page, ui, "long")) - started);
+  const picture = seen(page), text = drawn(page, ui, "long");
+  note("Start with a known 1,000-page file, until seen", name, (await picture) - started);
+  note("Start with a known 1,000-page file, until drawn", name, (await text) - started);
   await page.waitForTimeout(400);
   found = await search(page, ui, "lantern");
   note("First search in a known file, all results", name, found[0]);
@@ -128,8 +144,27 @@ if (!process.argv.includes("--skip-big")) {
   unlinkSync(big);
 }
 
+/* Things that Folio 1.0 has no equal for */
+const extra = {};
+if (!process.argv.includes("--skip-tabs")) {
+  const ui = APPS["Folio Max"], tabs = [];
+  for (let i = 1; i <= 12; i++) { const path = join(folder, `tab-${i}.pdf`); writeFileSync(path, await report(12, `Report ${i}`)); tabs.push(path); }
+  const { app, page } = await launchApp(ui.folder, tempFolder(), [], ui.ready);
+  await openWhileRunning(app, page, ui, long, "long");
+  await page.waitForTimeout(4000);
+  extra["Scrolling, slowest frame in a hundred (ms)"] = await scroll(page);
+  extra["Memory with one 1,000-page file open (MB)"] = await memory(app);
+  for (const [i, path] of tabs.entries()) await openWhileRunning(app, page, ui, path, `tab-${i + 1}`);
+  await page.waitForTimeout(3000);
+  extra["Memory with 13 files open (MB)"] = await memory(app);
+  await page.waitForTimeout(62_000);
+  extra["The same after a minute (MB)"] = await memory(app);
+  await app.close();
+}
+
 const median = (list) => { const sorted = [...list].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)]; };
 const rows = Object.entries(results).map(([what, times]) => { const [a, b] = Object.keys(APPS).map((name) => median(times[name])); return { what, old: Math.round(a * 10) / 10, max: Math.round(b * 10) / 10, faster: Math.round((a / b) * 10) / 10 }; });
 console.log(`\n${"Median of " + runs + " runs, in ms".padEnd(24)}`.padEnd(52), "Folio 1.0  Folio Max  times faster");
 for (const row of rows) console.log(row.what.padEnd(50), String(row.old).padStart(10), String(row.max).padStart(10), String(row.faster).padStart(10));
-if (option("--json")) writeFileSync(option("--json"), JSON.stringify({ runs, results, rows }, null, 2));
+for (const [what, value] of Object.entries(extra)) console.log(what.padEnd(50), " ".repeat(10), value.toFixed(1).padStart(10));
+if (option("--json")) writeFileSync(option("--json"), JSON.stringify({ runs, results, rows, extra }, null, 2));

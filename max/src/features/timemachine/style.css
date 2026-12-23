@@ -1,0 +1,34 @@
+.view-box.timemachine-on :is(.layer-markup, .layer-markup-under, .layer-markup-live) { display: none; }
+.layer-timemachine-under { mix-blend-mode: var(--page-blend, multiply); }
+[class*="layer-timemachine"] svg { display: block; overflow: hidden; }
+.timemachine-panel { display: flex; flex-direction: column; gap: 10px; }
+.timemachine-head { display: flex; justify-content: space-between; align-items: center; }
+.timemachine-time { display: grid; gap: 2px; padding: 10px 10px 6px; border-radius: 10px; background: var(--field); }
+.timemachine-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.timemachine-title strong { font-size: 17px; }
+.timemachine-title small { font-variant-numeric: tabular-nums; }
+.timemachine-bars { height: 46px; margin: 8px 0 0; display: flex; align-items: flex-end; cursor: pointer; }
+.timemachine-bars i { flex: 1 1 0; margin: 0 min(1px, 10%); min-width: 1px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--ink) 32%, transparent); }
+.timemachine-bars i:hover { background: var(--mute); }
+.timemachine-bars i.on { background: var(--accent); box-shadow: 0 0 0 1px var(--ink); }
+.timemachine-time input[type=range] { --half: calc(50% / var(--count)); width: calc(100% - 2 * var(--half) + 16px); margin: 6px calc(var(--half) - 8px) 4px; } /* the handle stands below its bar */
+.timemachine-time .row { gap: 2px; }
+.timemachine-time .row span { flex: 1; }
+.timemachine-time .button { min-height: 30px; padding: 4px 12px; }
+.timemachine-body { flex: 1; display: grid; gap: 10px; align-content: start; }
+.timemachine-body section { display: grid; }
+.timemachine-body section h3 { margin: 4px 0 2px; }
+.timemachine-body .item input { flex: none; margin: 0 4px 0 6px; }
+.timemachine-body .go i { flex: none; align-self: center; width: 12px; height: 12px; border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent); }
+.timemachine-check { display: flex; align-items: center; gap: 8px; }
+.timemachine-foot { position: sticky; bottom: -14px; margin: 0 -10px -14px; padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; background: var(--bar); border-top: 1px solid var(--line); }
+.timemachine-foot:empty { display: none; }
+.timemachine-body details { border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; }
+.timemachine-body details[open] { padding-bottom: 10px; }
+.timemachine-body summary { min-height: 36px; padding: 7px 0; cursor: pointer; }
+.timemachine-body summary small { margin-left: 8px; }
+.timemachine-text { margin: 6px 0 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#timemachine-replay { position: absolute; left: 12px; right: 12px; bottom: 16px; width: max-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 6px 8px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; background: var(--bar); border-radius: 12px; box-shadow: var(--float); }
+#timemachine-replay input { width: min(260px, 40vw); }
+#timemachine-replay output { min-width: 9ch; font-variant-numeric: tabular-nums; }
+#timemachine-replay select { min-width: 66px; min-height: 30px; padding: 2px 6px; }

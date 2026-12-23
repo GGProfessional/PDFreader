@@ -1,8 +1,8 @@
 /* Looks: layers above the pages that change how they look. They only cover the pages; the file stays as it is, and clicks go through. */
-import { $, app, el, emit } from "../../core/api.js";
+import { $, app, el, emit, overlayOpen } from "../../core/api.js";
 import { loop, reduced, rng } from "./util.js";
 
-let layers = [], stop = null;
+let layers = [], stop = null, nap;
 const sheet = (name, style = {}) => el("div", { className: `play-look play-look-${name}`, "aria-hidden": "true", style });
 /** A canvas over the pages. draw(pen, width, height, dt, time); fps limits how often. */
 function moving(name, draw, { fps = 60, scale = 1, blend = "normal" } = {}) {
@@ -83,6 +83,7 @@ const LOOKS = {
 /** Shows one look, or none with null. */
 export function showLook(id) {
   stop?.();
+  clearTimeout(nap);
   stop = null;
   layers.forEach((node) => node.remove());
   layers = id ? LOOKS[id]() : [];
@@ -90,7 +91,10 @@ export function showLook(id) {
   const frames = layers.filter((node) => node.frame);
   if (frames.length) {
     if (reduced()) for (const node of frames) for (let i = 0; i < (id === "matrix" ? 60 : 1); i++) node.frame(0.2, i * 0.2);
-    else stop = loop((dt, time) => { if (app.tab && !document.querySelector(".overlay")) for (const node of frames) node.frame(dt, time); });
+    else stop = loop((dt, time) => {
+      if (!app.tab || overlayOpen()) { nap = setTimeout(() => stop?.wake(), 400); return false; } // nobody sees it
+      for (const node of frames) node.frame(dt, time);
+    });
   }
   emit("state-change");
 }

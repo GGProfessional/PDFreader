@@ -61,5 +61,5 @@ export async function checkAwards(quiet = false) {
   if (quiet) return;
   const { openStats } = await import("./stats.js");
   toast(won.length === 1 ? `Achievement: ${won[0][1]}` : `${won.length} new achievements`, { action: ["Show", () => openStats()] });
-  if (won.some(([id]) => !/^(first-file|note|marked)$/.test(id))) emit("celebrate", { text: won[0][1] });
+  if (won.some(([id]) => !/^(first-file|note|marked)$/.test(id))) emit("celebrate", {});
 }

@@ -15,20 +15,20 @@ addIcons({
 const actions = () => import("./actions.js");
 let known = new Set(); // documents with recognised text
 command(
-  { id: "scan-recognise", title: "Recognise text in a scan", label: "Recognise text", group: "Scans", icon: "scan-text", keys: "Ctrl+Shift+R", ribbon: "tools", order: 70, keywords: "ocr recognize searchable image", run: async () => (await actions()).recogniseForm() },
-  { id: "scan-recognise-page", title: "Recognise the text on this page", group: "Scans", icon: "scan-text", keywords: "ocr recognize", run: async () => (await actions()).recognise([app.view.page]) },
-  { id: "scan-recognise-all", title: "Recognise all pages without text", group: "Scans", icon: "scan-text", keywords: "ocr recognize", run: async () => (await actions()).recogniseMissing() },
-  { id: "scan-forget", title: "Remove the recognised text", group: "Scans", icon: "trash", keywords: "ocr", when: () => known.has(app.doc?.id), run: async () => (await actions()).removeRecognised() },
+  { id: "scan-recognise", title: "Recognize text in a scan", label: "Recognize text", group: "Scans", icon: "scan-text", keys: "Ctrl+Shift+R", ribbon: "tools", order: 70, keywords: "ocr recognise searchable image", run: async () => (await actions()).recogniseForm() },
+  { id: "scan-recognise-page", title: "Recognize the text on this page", group: "Scans", icon: "scan-text", keywords: "ocr recognise", run: async () => (await actions()).recognise([app.view.page]) },
+  { id: "scan-recognise-all", title: "Recognize all pages without text", group: "Scans", icon: "scan-text", keywords: "ocr recognise", run: async () => (await actions()).recogniseMissing() },
+  { id: "scan-forget", title: "Remove the recognized text", group: "Scans", icon: "trash", keywords: "ocr", when: () => known.has(app.doc?.id), run: async () => (await actions()).removeRecognised() },
   { id: "scan-save", title: "Save as a searchable PDF", label: "Searchable PDF", group: "Scans", icon: "scan-save", ribbon: "tools", order: 71, keywords: "ocr", run: async () => (await actions()).saveSearchable() },
   { id: "scan-clean", title: "Clean up a scan", label: "Clean scan", group: "Scans", icon: "scan-clean", ribbon: "tools", order: 72, keywords: "deskew straighten shadow contrast", run: async () => (await import("./clean.js")).cleanForm() },
   { id: "scan-snip", title: "Snip a part of the page", label: "Snip", group: "Scans", icon: "scan-snip", keys: "Ctrl+Shift+X", ribbon: "tools", order: 73, keywords: "screenshot capture crop copy image text", checked: () => document.getElementById("views").dataset.tool === "scan-snip", run: async () => (await import("./snip.js")).start("scan-snip") },
-  { id: "scan-page-image", title: "Copy this page as an image", group: "Scans", icon: "copy", keywords: "screenshot picture", run: async () => (await import("./snip.js")).copyPage() },
+  { id: "scan-page-image", title: "Copy this page as a picture", group: "Scans", icon: "copy", keywords: "screenshot picture", run: async () => (await import("./snip.js")).copyPage() },
   { id: "scan-table", title: "Copy a table into a spreadsheet", label: "Table", group: "Scans", icon: "scan-table", ribbon: "tools", order: 74, keywords: "csv excel xlsx extract", checked: () => document.getElementById("views").dataset.tool === "scan-table", run: async () => (await import("./snip.js")).start("scan-table") },
   { id: "scan-table-find", title: "Find the table on this page", group: "Scans", icon: "scan-table", keywords: "csv excel xlsx extract", run: async () => (await import("./table.js")).findTable() },
   { id: "scan-code", title: "Read the QR codes on this page", label: "QR code", group: "Scans", icon: "scan-code", ribbon: "tools", order: 75, keywords: "barcode qr", run: async () => (await import("./codes.js")).readPage() },
-  { id: "scan-colour", title: "Pick a colour from the page", label: "Pick colour", group: "Scans", icon: "scan-colour", ribbon: "tools", order: 76, keywords: "color hex rgb eyedropper", checked: () => document.getElementById("views").dataset.tool === "scan-colour", run: async () => (await import("./colour.js")).start() },
+  { id: "scan-colour", title: "Pick a color from the page", label: "Pick color", group: "Scans", icon: "scan-colour", ribbon: "tools", order: 76, keywords: "colour hex rgb eyedropper", checked: () => document.getElementById("views").dataset.tool === "scan-colour", run: async () => (await import("./colour.js")).start() },
 );
-setting({ key: "scan-offer", group: "Scans", label: "Offer to recognise text when a scan is opened", type: "checkbox", value: true });
+setting({ key: "scan-offer", group: "Scans", label: "Offer to recognize text when a scan is opened", type: "checkbox", value: true });
 
 /* Text that was recognised earlier comes back with the document. */
 on("doc-open", async ({ doc }) => {
@@ -41,6 +41,6 @@ on("index-ready", async ({ doc }) => {
   if (doc.scanOffered || !doc.index.complete || doc.index.pages.some((page) => page.trim())) return;
   doc.scanOffered = true;
   if (!getSetting("scan-offer") || (await db.get("scan", doc.id).catch(() => null)) || !(await (await actions()).looksLikeScan(doc)) || app.doc !== doc) return;
-  toast("This looks like a scan, so its text cannot be searched or copied yet.", { action: ["Recognise the text", () => { if (app.doc === doc) runCommand("scan-recognise-all"); }], ms: 12000 });
+  toast("This looks like a scan, so its text cannot be searched or copied yet.", { action: ["Recognize the text", () => { if (app.doc === doc) runCommand("scan-recognise-all"); }], ms: 12000 });
 });
 export default { setup() {} };

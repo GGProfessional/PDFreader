@@ -1,14 +1,15 @@
 /* The notes panel: the notebook, the notes of the open document, search, preview, export. */
 import { app, clamp, copyText, debounce, el, flush, icon, iconButton, isOpen, on, openMenu, openPanel, prefs, saveFile, toast, formBox } from "../../core/api.js";
-import { addNote, backlinks, bringBack, linkTo, noteChanged, noteName, notes, notesLoaded, notesOf, removeNote } from "./notes-data.js";
+import { addNote, backlinks, bringBack, linkTo, noteChanged, noteName, notes, notesLoaded, notesOf, oneLineEnd, removeNote } from "./notes-data.js";
 import { markdown, setCheck } from "./markdown.js";
 import { openDocument, records, nameOf } from "./records.js";
 import { dayKey } from "./tracker.js";
 
-const state = { scope: "book", preview: prefs.get("notes-preview", false), query: null }; // scope: "book" | "doc"
+const state = { scope: "book", preview: prefs.get("notes-preview", false), query: null }; // scope: "book" | "doc" (the open PDF) | "other" (a PDF that cannot be opened: state.other)
 const picked = new Map(Object.entries(prefs.get("notes-active", {}))); // scope key -> id of the note that is open
 const views = new Map(); // where the cursor was in each note
-const scopeDoc = () => (state.scope === "doc" && app.doc ? app.doc.id : null);
+const scopeDoc = () => (state.scope === "other" ? state.other : state.scope === "doc" && app.doc ? app.doc.id : null);
+let shown = null; // the note that is in the text box
 const scopeKey = () => scopeDoc() ?? "book";
 const inScope = () => notesOf(scopeDoc());
 const current = () => { const list = inScope(); return list.find((note) => note.id === picked.get(scopeKey())) ?? list[0] ?? null; };
@@ -46,22 +47,28 @@ export async function mountNotes(root) {
 }
 export function showNotes() { if (mounted) draw(); }
 
-function remember() { const note = current(); if (note && !area.hidden) views.set(note.id, [area.selectionStart, area.selectionEnd, area.scrollTop]); }
+function remember() { if (shown && !area.hidden) views.set(shown.id, [area.selectionStart, area.selectionEnd, area.scrollTop]); }
 const keepPicked = debounce(() => prefs.set("notes-active", Object.fromEntries([...picked].slice(-200))), 400);
 export function openNote(note, { focus = true } = {}) {
   remember();
-  if (note.doc && note.doc !== app.doc?.id) { state.scope = "book"; showForeign(note); return; }
-  state.scope = note.doc ? "doc" : "book";
+  const foreign = note.doc && note.doc !== app.doc?.id;
+  if (foreign && !(state.scope === "other" && state.other === note.doc)) { showForeign(note); return; }
+  state.scope = foreign ? "other" : note.doc ? "doc" : "book";
   picked.set(scopeKey(), note.id);
   keepPicked();
   state.query = null;
   draw();
   if (focus && !state.preview) area.focus({ preventScroll: true });
 }
-/** A note of a document that is not open: open the document first. */
+/** A note of a document that is not open: open the document first. If that is not possible, the note can still be read and changed. */
 async function showForeign(note) {
   const tab = await openDocument(note.doc);
-  if (tab && app.doc?.id === note.doc) { state.scope = "doc"; picked.set(note.doc, note.id); state.query = null; await openPanel("notes"); draw(); }
+  if (tab && app.doc?.id === note.doc) state.scope = "doc"; else { state.scope = "other"; state.other = note.doc; }
+  picked.set(note.doc, note.id);
+  keepPicked();
+  state.query = null;
+  await openPanel("notes");
+  draw();
 }
 function setScope(scope) { remember(); state.scope = scope; state.query = null; draw(); }
 function setSearch(query) { state.query = query; draw(); if (query !== null) { search.focus(); search.select(); } }
@@ -69,8 +76,10 @@ function setSearch(query) { state.query = query; draw(); if (query !== null) { s
 function draw() {
   if (!mounted) return;
   if (state.scope === "doc" && !app.doc) state.scope = "book";
+  if (state.scope === "other" && state.other === app.doc?.id) state.scope = "doc";
+  if (state.scope === "other" && !notesOf(state.other).length) state.scope = "book";
   const note = current(), searching = state.query !== null;
-  seg.replaceChildren(...[["book", "Notebook"], ["doc", "This PDF"]].map(([scope, label]) => el("button", { type: "button", "aria-pressed": state.scope === scope && !searching, disabled: scope === "doc" && !app.doc, textContent: scope === "doc" && app.doc && notesOf(app.doc.id).length ? `${label} (${notesOf(app.doc.id).length})` : label, onclick: () => setScope(scope) })));
+  seg.replaceChildren(...[["book", "Notebook"], ["doc", "This PDF"]].map(([scope, label]) => el("button", { type: "button", "aria-pressed": state.scope === scope && !searching, disabled: scope === "doc" && !app.doc, textContent: scope === "doc" && app.doc && notesOf(app.doc.id).length ? `${label} (${notesOf(app.doc.id).length})` : label, onclick: () => setScope(scope) })), ...(state.scope === "other" && note && !searching ? [el("button", { type: "button", className: "library-other", "aria-pressed": true, title: `Notes about ${docName(note)}`, textContent: docName(note) })] : []));
   search.hidden = results.hidden = !searching;
   if (searching) { if (search.value !== state.query) search.value = state.query; drawResults(); }
   const list = searching ? [] : inScope();
@@ -96,16 +105,26 @@ function draw() {
   tools.hidden = !show || state.preview;
   area.hidden = !show || state.preview;
   page.hidden = !show || !state.preview;
+  shown = show ? note : null;
   if (show) {
+    note.text = oneLineEnd(note.text);
     if (area.value !== note.text) { area.value = note.text; const [a, b, top] = views.get(note.id) ?? [note.text.length, note.text.length, 0]; area.setSelectionRange(a, b); area.scrollTop = top; }
     if (state.preview) drawPreview(note);
   }
   drawLinks(note, searching);
   drawFoot(note);
 }
+const MOST_LINES = 30_000;
+let drawn = [null, ""]; // the note and the text that the preview shows
 function drawPreview(note) {
-  const top = page.scrollTop;
-  page.replaceChildren(...(note.text.trim() ? markdown(note.text, { onPlace: (id, n) => openDocument(id, n), onCheck: (line, value) => { note.text = setCheck(note.text, line, value); noteChanged(note); drawPreview(note); } }) : [el("p", { className: "note", textContent: "This note is empty." })]));
+  if (drawn[0] === note && drawn[1] === note.text) return;
+  const top = drawn[0] === note ? page.scrollTop : 0;
+  drawn = [note, note.text];
+  let start = note.text, end = -1;
+  for (let n = 0; n < MOST_LINES && (n === 0 || end >= 0); n++) end = note.text.indexOf("\n", end + 1);
+  if (end >= 0) start = note.text.slice(0, end);
+  page.replaceChildren(...(note.text.trim() ? markdown(start, { onPlace: (id, n) => openDocument(id, n), onCheck: (line, value) => { note.text = setCheck(note.text, line, value); drawn = [note, note.text]; noteChanged(note); } }) : [el("p", { className: "note", textContent: "This note is empty." })]));
+  if (end >= 0) page.append(el("p", { className: "note", textContent: `This note is very long. The preview shows its first ${MOST_LINES.toLocaleString("en")} lines.` }));
   page.scrollTop = top;
 }
 function drawFoot(note) {
@@ -134,14 +153,15 @@ function drawResults() {
 
 /* Writing */
 function edited() {
-  const note = current();
-  if (!note) return;
+  const note = shown;
+  if (!note || !notes.has(note.id)) return;
   const name = noteName(note);
   note.text = area.value;
   noteChanged(note);
   if (name !== noteName(note)) { const label = tabs.querySelector("[aria-selected=true] span"); if (label) label.textContent = noteName(note); }
-  drawFoot(note);
+  if (note.text.length < 50_000) drawFoot(note); else footSoon(note);
 }
+const footSoon = debounce((note) => { if (note === shown) drawFoot(note); }, 400);
 function insert(text) {
   if (area.hidden) return;
   area.focus();
@@ -181,7 +201,7 @@ function keys(e) {
   take(() => insert(`\n${match[1]}${match[3] ? Number(match[3]) + 1 + match[4] : match[2]}${match[5]}${match[6] ? "[ ] " : ""}`));
 }
 export function togglePreview() { remember(); state.preview = !state.preview; prefs.set("notes-preview", state.preview); draw(); if (!state.preview) area.focus({ preventScroll: true }); else page.focus({ preventScroll: true }); }
-const escapeName = (text) => text.replace(/[[\]()*_`]/g, " ").replace(/\s+/g, " ").trim();
+const escapeName = (text) => text.replace(/[[\]()*_`<>]/g, " ").replace(/\s+/g, " ").trim();
 const placeLink = (doc, n) => `[${escapeName(doc.baseName)}, page ${n}](${linkTo(doc.id, n)})`;
 export async function insertPlace() {
   if (!app.doc) return toast("Open a PDF first, then link to its page.");
@@ -193,8 +213,7 @@ export async function insertPlace() {
 
 /* Making and removing */
 export function create({ text = "", title = "" } = {}) {
-  const { doc } = app, own = state.scope === "doc" && doc;
-  const note = addNote({ text, title, doc: own ? doc.id : null, docName: own ? doc.name : "" });
+  const doc = scopeDoc(), note = addNote({ text, title, doc, docName: !doc ? "" : doc === app.doc?.id ? app.doc.name : records.get(doc)?.name ?? notesOf(doc)[0]?.docName ?? "" });
   if (state.preview) { state.preview = false; prefs.set("notes-preview", false); }
   openNote(note);
   return note;
@@ -231,7 +250,7 @@ function moreMenu(owner) {
 }
 async function rename(note) {
   const made = await formBox({ title: "Rename note", submit: "Rename", fields: [{ name: "title", label: "Name", value: noteName(note), hint: "Leave it empty to use the first line." }] });
-  if (!made) return;
+  if (!made || made.title.trim() === noteName(note)) return; // unchanged: the first line stays the name
   note.title = made.title.trim().slice(0, 100);
   noteChanged(note);
   draw();
@@ -243,7 +262,9 @@ export function remove(note) {
 }
 
 /* Out */
-const fileName = (note) => `${noteName(note).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "Note"}`;
+/** A name that Windows takes for a file or a folder. */
+const safeName = (text, fallback) => { const name = [...text.replace(/[\\/:*?"<>|\p{C}]+/gu, " ").replace(/^[\s.]+/, "")].slice(0, 80).join("").replace(/[\s.]+$/, "") || fallback; return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? `_${name}` : name; };
+const fileName = (note) => safeName(noteName(note), "Note");
 function saveNote(note = current()) { if (note?.text.trim()) saveFile(note.text, `${fileName(note)}.md`, "text/markdown"); else toast("This note is empty."); }
 export const exportCurrent = async () => { await notesLoaded; saveNote(); };
 export async function exportAll() {
@@ -251,11 +272,12 @@ export async function exportAll() {
   const full = [...notes.values()].filter((note) => note.text.trim());
   if (!full.length) return toast("There are no notes yet.");
   const { zipSync, strToU8 } = await import("fflate");
-  const files = {};
+  const files = {}, taken = new Set(); // Windows sees no difference between capital and small letters
   for (const note of full) {
-    const folder = note.doc ? `${docName(note).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80)}/` : "Notebook/";
+    const folder = note.doc ? `${safeName(docName(note), "PDF")}/` : "Notebook/";
     let name = `${folder}${fileName(note)}.md`;
-    for (let i = 2; files[name]; i++) name = `${folder}${fileName(note)} ${i}.md`;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${folder}${fileName(note)} ${i}.md`;
+    taken.add(name.toLowerCase());
     files[name] = [strToU8(note.text), { mtime: new Date(clamp(note.modified, 4e11, 4e12)) }];
   }
   saveFile(zipSync(files, { level: 6 }), `Folio Max notes ${dayKey()}.zip`, "application/zip");
@@ -264,12 +286,13 @@ export async function exportAll() {
 /* Text sent by other parts of the app: { text, doc, page } */
 export async function receive({ text, doc, page: n }) {
   await notesLoaded;
-  const clean = String(text ?? "").trim();
+  // Text of a PDF. Saved as a file, a note may be opened by programs that run HTML and fetch pictures, so neither can start here.
+  const clean = String(text ?? "").trim().replace(/<(?=[a-z!/?])/gi, "\\<").replace(/!\[/g, "!\\[");
   if (!clean) return;
   const source = typeof doc === "string" ? app.docs.get(doc) ?? (records.has(doc) ? { id: doc, baseName: nameOf(records.get(doc)) } : null) : doc;
   const quote = clean.includes("\n") ? clean : `> ${clean}`; // one paragraph is a quote; longer texts keep their own form
   const piece = `${quote}\n\n${source ? `${placeLink(source, n || 1)}\n\n` : ""}`;
-  if (state.scope === "doc" && source && app.doc?.id !== source.id) state.scope = "book";
+  if (state.scope === "other" || (state.scope === "doc" && source && app.doc?.id !== source.id)) state.scope = "book";
   remember();
   let note = current();
   const made = !note;
@@ -283,7 +306,11 @@ export async function receive({ text, doc, page: n }) {
   if (!isOpen("notes")) await openPanel("notes");
   draw();
   if (!area.hidden) area.scrollTop = area.scrollHeight; else page.scrollTop = page.scrollHeight;
-  toast(`Added to “${noteName(note).slice(0, 30)}”`, { undo: () => { if (made) removeNote(note); else { note.text = old; noteChanged(note); } draw(); }, ms: 4000 });
+  toast(`Added to “${noteName(note).slice(0, 30)}”`, { undo: () => { // what was typed in the meantime stays
+    const after = old.trim() ? `${old.replace(/\s+$/, "")}\n\n${piece}` : piece, at = note.text.lastIndexOf(piece);
+    if (made && note.text === after) removeNote(note); else if (note.text === after) { note.text = old; noteChanged(note); } else if (at >= 0) { note.text = note.text.slice(0, at) + note.text.slice(at + piece.length); noteChanged(note); }
+    draw();
+  }, ms: 4000 });
 }
 on("tab-change", ({ before }) => { if (before) remember(); draw(); });
 on("notes-change", () => { if (mounted && isOpen("notes") && document.activeElement !== area) redrawSoon(); });

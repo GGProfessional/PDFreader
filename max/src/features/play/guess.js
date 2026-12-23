@@ -1,6 +1,6 @@
 /* Guess a word of the document in six tries. */
 import { app, db, el, emit } from "../../core/api.js";
-import { blip, button, gameLayer, needText, soundButton, vocabulary } from "./util.js";
+import { blip, button, gameLayer, needText, soundButton, stillHere, vocabulary } from "./util.js";
 
 const TRIES = 6;
 /** Judges a guess letter by letter: "here", "there" (elsewhere in the word) or "no". */
@@ -15,7 +15,9 @@ export async function open() {
   const candidates = (d) => vocabulary(d, { min: 5, max: 7 });
   if (!(await needText((d) => candidates(d).length >= 3))) return;
   const results = (await db.get("play", "guess")) ?? { played: 0, won: 0, streak: 0 };
+  if (!stillHere(doc)) return;
   const score = el("span", { className: "play-count" }), board = el("div", { className: "play-guess-board", "aria-live": "polite" }), keys = el("div", { className: "play-keys" }), end = el("div", { className: "play-type-end" });
+  const lead = el("p", { className: "note" });
   let word = "", guess = "", row = 0, done = false;
   const layer = gameLayer({ title: "Guess the word", className: "play-guess", controls: [score, button("New word", () => start()), soundButton()], onKey(e) {
     if (e.ctrlKey || e.altKey) return;
@@ -23,7 +25,7 @@ export async function open() {
     if (e.key === "Backspace") type("back");
     if (e.key === "Enter" && !e.target.closest?.("button")) { e.preventDefault(); done ? start() : type("enter"); }
   } });
-  layer.root.append(el("div", { className: "play-guess-body" }, el("p", { className: "note", textContent: "The word is somewhere in this document. Yellow letters are in the word, but in another place." }), board, end, keys));
+  layer.root.append(el("div", { className: "play-guess-body" }, lead, el("p", { className: "play-legend" }, el("span", {}, el("i", { className: "here" }), "right place"), el("span", {}, el("i", { className: "there" }), "in the word, but elsewhere"), el("span", {}, el("i", { className: "no" }), "not in the word")), board, end, keys));
   const cell = (r, i) => board.children[r].children[i];
   function start() {
     const list = candidates(doc).slice(0, 400);
@@ -32,6 +34,7 @@ export async function open() {
     word = next; guess = ""; row = 0; done = false;
     board.replaceChildren(...Array.from({ length: TRIES }, () => el("div", {}, ...Array.from({ length: word.length }, () => el("span")))));
     end.replaceChildren();
+    lead.textContent = `A word with ${word.length} letters from this file. You have ${TRIES} tries: type a word and press Enter.`;
     keys.replaceChildren(...["qwertyuiop", "asdfghjkl", "zxcvbnm"].map((letters, i) => el("div", {}, i === 2 && el("button", { textContent: "Enter", onclick: () => type("enter") }), ...[...letters].map((letter) => el("button", { textContent: letter.toUpperCase(), "aria-label": letter, dataset: { letter }, onclick: () => type(letter) })), i === 2 && el("button", { textContent: "Delete", onclick: () => type("back") }))));
     show();
     layer.root.focus();
@@ -66,7 +69,7 @@ export async function open() {
     db.set("play", "guess", results);
     show();
     const hit = doc.index.search(word, { limit: 1 })[0], around = hit && doc.index.context(hit);
-    end.replaceChildren(el("strong", { textContent: won ? `Right, in ${row} ${row === 1 ? "try" : "tries"}` : `It was “${word}”` }), around ? el("p", {}, around.before, el("mark", { textContent: around.match }), around.after) : "", el("div", { className: "row" }, button("New word", () => start()), hit ? button(`Go to page ${hit.page}`, () => { layer.close(); view.goTo(hit.page); }) : ""));
+    end.replaceChildren(el("strong", { textContent: won ? `Right, in ${row} ${row === 1 ? "try" : "tries"}` : `It was “${word}”` }), around ? el("p", {}, around.before, el("mark", { textContent: around.match }), around.after) : "", el("div", { className: "row" }, button("New word (Enter)", () => start()), hit ? button(`Go to page ${hit.page}`, () => { layer.close(); view.goTo(hit.page); }) : ""));
     if (won) emit("celebrate", {});
   }
   layer.node.guess = { word: () => word, state: () => ({ row, done, ...results }) };

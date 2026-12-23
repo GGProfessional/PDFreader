@@ -1,6 +1,6 @@
 /* The document as a book in 3D: every leaf is a grid that bends around the spine as it turns. */
 import { app, clamp, el, iconButton, renderPage } from "../../core/api.js";
-import { button, cameraMatrix, cross, ease, gameLayer, loop, makeProgram, multiply, openGl, perspective, reduced, unit, fullCanvas } from "./util.js";
+import { button, cameraMatrix, closeWhenLost, cross, ease, gameLayer, makeProgram, multiply, openGl, perspective, reduced, stillHere, unit, fullCanvas } from "./util.js";
 
 const VERTEX = `
 in vec2 grid; uniform mat4 view; uniform float turn, bend, skew, wide, lift, shift, side; uniform vec2 grow;
@@ -36,11 +36,12 @@ const SEGMENTS = 44, ROWS = 10;
 export async function open() {
   const { doc, view } = app;
   const first = (await doc.pdf.getPage(1)).getViewport({ scale: 1 });
+  if (!stillHere(doc)) return;
   const wide = clamp(first.width / first.height, 0.4, 1.9), leaves = Math.ceil(doc.pages / 2);
   const label = el("span", { className: "play-count", "aria-live": "polite" });
   const slider = el("input", { type: "range", min: 0, max: leaves, "aria-label": "Place in the book" });
-  const auto = button("Turn by itself", () => { playing = !playing; wait = 0; auto.setAttribute("aria-pressed", playing); });
-  const layer = gameLayer({ title: doc.baseName, className: "play-book", controls: [iconButton("left", "Back (←)", () => previous()), label, iconButton("right", "Next (→)", () => next()), slider, auto, button("Open this page", () => openHere())], help: "Drag a page by its edge, or use the arrow keys.", onKey(e) {
+  const auto = button("Turn by itself", () => { playing = !playing && goal < leaves; auto.setAttribute("aria-pressed", playing); turnLater(1200); });
+  const layer = gameLayer({ title: doc.baseName, className: "play-book", controls: [iconButton("left", "Back (←)", () => previous()), label, iconButton("right", "Next (→)", () => next()), slider, auto, button("Open this page", () => openHere())], help: "Click or drag a page to turn it, or use the arrow keys. Enter opens the page.", onKey(e) {
     const go = { ArrowRight: next, ArrowLeft: previous, PageDown: next, PageUp: previous, " ": next, Home: () => jump(0), End: () => jump(leaves), Enter: openHere }[e.key];
     if (!go || e.target.closest?.("button, input")) return;
     e.preventDefault();
@@ -49,6 +50,7 @@ export async function open() {
   const canvas = fullCanvas(layer);
   const gl = openGl(canvas);
   if (!gl) return layer.close();
+  closeWhenLost(layer, canvas);
   const { program, at } = makeProgram(gl, VERTEX, FRAGMENT);
   const points = [], order = [];
   for (let y = 0; y <= ROWS; y++) for (let x = 0; x <= SEGMENTS; x++) points.push(x / SEGMENTS, y / ROWS - 0.5);
@@ -91,15 +93,17 @@ export async function open() {
       for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
       if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
       textures.set(n, texture);
-      while (textures.size > 22) { const old = [...textures.keys()].find((key) => !wanted.includes(key)); if (old === undefined) break; gl.deleteTexture(textures.get(old)); textures.delete(old); }
-    } catch (error) { console.warn(`Page ${n} could not be drawn:`, error); textures.set(n, blank); } finally { loading.delete(n); }
+      while (textures.size > 22) { const old = [...textures.keys()].find((key) => !wanted.includes(key)); if (old === undefined) break; if (textures.get(old) !== blank) gl.deleteTexture(textures.get(old)); textures.delete(old); }
+    } catch (error) { console.warn(`Page ${n} could not be drawn:`, error); textures.set(n, blank); } finally { loading.delete(n); if (!layer.closed) { feed(); layer.wake(); } }
   };
   const feed = () => { for (const n of wanted) { if (loading.size >= 2) return; if (!textures.has(n) && !loading.has(n)) load(n); } };
 
   /* Leaf i carries page 2i+1 on its front and 2i+2 on its back. `goal` leaves lie on the left, or are on their way there. */
-  let goal = Math.min(leaves, Math.floor(view.page / 2)), playing = false, wait = 0, shift = goal === 0 ? -wide / 2 : 0;
+  let goal = Math.min(leaves, Math.floor(view.page / 2)), playing = false, timer = 0, shift = goal === 0 ? -wide / 2 : 0;
   const flying = new Map(); // leaf -> { t, from, to, time, held, skew }
-  const send = (i, to) => { const leaf = flying.get(i) ?? { t: 1 - to, skew: 0, lead: -1 }; Object.assign(leaf, { from: leaf.t, to, time: 0, held: false }); flying.set(i, leaf); };
+  const send = (i, to) => { const leaf = flying.get(i) ?? { t: 1 - to, skew: 0, lead: -1 }; Object.assign(leaf, { from: leaf.t, to, time: 0, held: false }); flying.set(i, leaf); layer.wake(); };
+  const turnLater = (ms = 4700) => { clearTimeout(timer); if (playing) timer = setTimeout(() => { if (!drag) { if (goal < leaves) next(); if (goal >= leaves) { playing = false; auto.setAttribute("aria-pressed", false); } } turnLater(); }, ms); };
+  layer.stop(() => clearTimeout(timer));
   const show = () => { const right = goal * 2 + 1, left = goal * 2; const names = [left >= 1 && left, right <= doc.pages && right].filter(Boolean); label.textContent = `${names.length > 1 ? `Pages ${left} and ${right}` : `Page ${names[0] ?? doc.pages}`} of ${doc.pages}`; slider.value = goal; };
   const turned = () => { show(); import("./sound.js").then((m) => m.pageTurn(0.6, true)); };
   function next() { if (goal < leaves) { send(goal, 1); goal++; turned(); } }
@@ -139,6 +143,7 @@ export async function open() {
     flying.set(i, leaf);
     drag = { i, leaf, start: e.clientX, right: x > 0, moved: false, x: e.clientX, time: e.timeStamp, speed: 0, y };
     canvas.setPointerCapture(e.pointerId);
+    layer.wake();
   });
   layer.listen(canvas, "pointermove", (e) => {
     const [x, y] = paperPoint(e);
@@ -148,6 +153,7 @@ export async function open() {
     Object.assign(drag, { x: e.clientX, time: e.timeStamp });
     if (drag.moved) { drag.leaf.want = Math.acos(clamp(x / wide, -1, 1)) / Math.PI; drag.leaf.skew = clamp(drag.y * -0.35 + (y - drag.y) * 0.2, -0.22, 0.22); }
     canvas.style.cursor = "grabbing";
+    layer.wake();
   });
   const release = () => {
     if (!drag) return;
@@ -170,8 +176,9 @@ export async function open() {
     gl.uniform1f(at.hasFront, bind(0, frontPage)); gl.uniform1f(at.hasBack, bind(1, backPage));
     gl.drawElements(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0);
   };
-  layer.stop(loop((dt) => {
-    if (playing && !drag) { wait += dt; if (wait > 4) { wait = 0; if (goal < leaves) next(); else { playing = false; auto.setAttribute("aria-pressed", false); } } }
+  let frames = 0;
+  layer.loop((dt) => {
+    frames++;
     const calm = reduced();
     for (const [i, leaf] of flying) {
       if (leaf.held) { leaf.t += (leaf.want - leaf.t) * Math.min(1, dt * 16); continue; }
@@ -189,6 +196,7 @@ export async function open() {
     feed();
     const place = goal === 0 && !flying.size ? -wide / 2 : goal === leaves && !flying.size ? wide / 2 : 0;
     shift += (place - shift) * Math.min(1, dt * (calm ? 60 : 6));
+    if (Math.abs(place - shift) < 0.0004) shift = place;
 
     const aspect = canvas.w / canvas.h;
     fov = 2 * Math.atan(Math.max(0.255, (wide * 1.12) / 2.35 / aspect));
@@ -209,8 +217,9 @@ export async function open() {
     if (hasLeft) draw({ t: 1, backPage: leftPage, shade: shadeLeft });
     if (hasRight) draw({ t: 0, frontPage: rightPage, shade: shadeRight });
     for (const [i, leaf] of flying) draw({ t: leaf.t, bend: 1.25 * leaf.lead, skew: leaf.skew, frontPage: i * 2 + 1, backPage: i * 2 + 2, lift: 0.002 * (1 + (high - i) * (1 - leaf.t) + (i - low) * leaf.t) });
-  }));
+    return flying.size > 0 || !!drag || shift !== place;
+  });
   layer.stop(() => { gl.getExtension("WEBGL_lose_context")?.loseContext(); });
   show();
-  layer.node.book = { next, previous, jump, state: () => ({ goal, flying: flying.size, loaded: textures.size }) };
+  layer.node.book = { next, previous, jump, state: () => ({ goal, flying: flying.size, loaded: textures.size, frames, playing }) };
 }

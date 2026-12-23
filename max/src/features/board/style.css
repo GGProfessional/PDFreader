@@ -1,0 +1,45 @@
+.board .overlay-root { display: flex; flex-direction: column; overflow: hidden; }
+.board-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 5px 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.board-title { height: 34px; padding: 0 8px 0 10px; display: flex; align-items: center; gap: 4px; min-width: 60px; font-size: 15px; font-weight: 650; }
+.board-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.board-title .i { width: 15px; height: 15px; }
+.board-title:hover { background: var(--hover); }
+.board-find { flex: 1; min-width: 60px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin: 0 8px; }
+.board-find > .i { width: 16px; height: 16px; color: var(--mute); }
+.board-find output { order: -1; white-space: nowrap; }
+.board-search { width: min(230px, 100%); min-width: 0; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--field); }
+.board-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.board-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; user-select: none; }
+.board-canvas:focus-visible { outline: 2px solid var(--mute); outline-offset: -2px; }
+.board-float { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--bar); border-radius: 11px; box-shadow: var(--float); }
+.board-float > i { flex: none; align-self: stretch; width: 1px; height: auto; margin: 4px 3px; background: var(--line); }
+.board-tools { left: 12px; top: 50%; transform: translateY(-50%); flex-direction: column; }
+.board-tools > i { width: auto; height: 1px; margin: 3px 4px; }
+.board-pick { left: 0; top: 0; z-index: 2; max-width: calc(100% - 16px); flex-wrap: wrap; }
+.board-pick.away { visibility: hidden; }
+.board-colors { display: flex; gap: 4px; padding: 0 6px; }
+.board-colors button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); }
+.board-colors .plain { background: linear-gradient(135deg, var(--bar) 47%, var(--mute) 47% 53%, var(--bar) 53%); }
+.board-colors button:is(:hover, [aria-pressed=true]) { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--ink); }
+.board-zoom { left: 12px; bottom: 12px; }
+.board-zoom > button:not(.icon) { min-width: 54px; height: 34px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.board-zoom > button:not(.icon):hover { background: var(--hover); }
+.board-map { position: absolute; right: 12px; bottom: 12px; width: 190px; height: 126px; border-radius: 9px; box-shadow: var(--float); cursor: pointer; touch-action: none; }
+.board-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.board-hint { position: absolute; inset: 0; margin: auto; width: min(400px, 70%); height: fit-content; display: grid; gap: 6px; text-align: center; color: var(--mute); pointer-events: none; }
+.board-hint strong { color: var(--ink); font-size: 18px; }
+.board-edit { position: absolute; z-index: 1; margin: 0; padding: 3px; border: 0; border-radius: 4px; resize: none; overflow: hidden; background: var(--bar); color: var(--ink); line-height: 1.35; outline: 2px solid var(--mute); outline-offset: 1px; }
+.board-edit.text { background: var(--desk); }
+.board-edit.arrow { text-align: center; }
+.board-keys { display: grid; grid-template-columns: auto 1fr; gap: 7px 18px; margin: 0; }
+.board-keys dt { font-weight: 600; white-space: nowrap; }
+.board-keys dd { margin: 0; color: var(--mute); }
+.board-show { left: 50%; bottom: 14px; transform: translateX(-50%); opacity: .3; transition: opacity .16s; }
+.board-show:is(:hover, :focus-within) { opacity: 1; }
+.board-show output { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
+.board.showing .board-canvas { outline: none; }
+.board.showing :is(.board-head, .board-tools, .board-zoom, .board-map, .board-hint, .board-pick) { display: none; }
+.board-band { position: fixed; z-index: 30; pointer-events: none; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 1px rgb(0 0 0 / .45); }
+.board-flash { position: absolute; border: 3px solid #ff7a00; border-radius: 3px; animation: board-flash 2.2s ease-out forwards; }
+@keyframes board-flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+@media (max-width: 900px) { .board-head .tool span { display: none; } }

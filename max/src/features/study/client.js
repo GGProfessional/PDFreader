@@ -25,10 +25,10 @@ export function prepare(doc) {
 /** Asks the engine about a document: await engine(doc, "terms", { count: 20 }). */
 export async function engine(doc, name, data = {}) { await prepare(doc); return call(name, { ...data, id: doc.id }); }
 export const searchLibrary = (query) => call("library", { query });
-export const clozeOf = (doc, text) => (doc ? engine(doc, "cloze", { text }) : call("cloze", { text }));
+export const clozeOf = (doc, text, page = null) => (doc ? engine(doc, "cloze", { text, page }) : call("cloze", { text }));
 const drop = (doc) => { if (loaded.delete(doc.id) && worker) call("forget", { id: doc.id }); };
 on("doc-close", ({ doc }) => drop(doc));
 on("index-ready", ({ doc, cached }) => { if (!cached && loaded.has(doc.id)) drop(doc); }); // new text, from text recognition for example
 
-export const NO_TEXT = "No text was found in this file. If it is a scan, recognise its text first (OCR).";
-export function failed(error) { console.error(error); toast("That did not work. Try again."); }
+export const NO_TEXT = "No text was found in this file. If it is a scan, recognize its text first.";
+export function failed(error) { if (error?.closed) return; console.error(error); toast("That did not work. Try again."); }

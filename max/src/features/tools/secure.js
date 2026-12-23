@@ -18,8 +18,8 @@ export async function unlock() {
   if (doc.password === undefined && !allowed) return toast("This file has no password.");
   return working("Unlocking…", async () => {
     let work;
-    try { work = doc.password !== undefined ? await edit(doc) : await (await import("./engine.js")).openForEdit(await doc.bytes(), doc.name); } catch (error) { if (error.name === "AbortError") throw error; throw problem("The lock of this file could not be removed."); }
-    const tab = await openBytes(await toBytes({ ...work, doc }), `${doc.baseName} (unlocked).pdf`);
+    try { work = await edit(doc); } catch { throw problem("The lock of this file could not be removed."); }
+    const tab = await openBytes(await toBytes({ ...work, doc }), `${doc.baseName} (unlocked).pdf`, { secret: doc.locked });
     if (tab) toast("This copy opens without a password. Press Ctrl+S to save it.");
     return tab;
   });
@@ -47,10 +47,11 @@ export async function details() {
 }
 
 /** Removes hidden data. Returns what was found: { info, scripts, files, links, comments }. */
-export function clean({ pdf, lib }, { info = true, scripts = true, files = false, links = false, comments = false }) {
+export function clean({ pdf, lib, doc }, { info = true, scripts = true, files = false, links = false, comments = false }) {
   const { PDFName, PDFDict, PDFArray, PDFRef, PDFStream } = lib, N = PDFName.of, { context, catalog } = pdf;
   const count = { info: 0, scripts: 0, files: 0, links: 0, comments: 0 };
   const names = catalog.lookup(N("Names"));
+  const mine = new Set((doc?.saved.annotations ?? []).map((a) => String(a.id).replace(/[^\w-]/g, ""))); // marks made here stay
   if (info) {
     if (context.trailerInfo.Info) { count.info++; delete context.trailerInfo.Info; }
     for (const [, object] of context.enumerateIndirectObjects()) {
@@ -86,7 +87,8 @@ export function clean({ pdf, lib }, { info = true, scripts = true, files = false
     node.set(N("Annots"), context.obj(list.asArray().filter((ref) => {
       const annot = context.lookup(ref), type = annot instanceof PDFDict ? annot.lookup(N("Subtype"))?.decodeText?.() : null;
       if (!type) return false;
-      const gone = drop.has(type) || (comments && !["Link", "Widget", "FileAttachment"].includes(type));
+      const gone = drop.has(type) || (comments && !["Link", "Widget", "FileAttachment"].includes(type) && !mine.has(annot.lookup(N("NM"))?.decodeText?.()));
+      if (info && !gone && !["Link", "Widget"].includes(type)) for (const name of ["T", "M", "CreationDate"]) if (annot.get(N(name))) { annot.delete(N(name)); count.info++; }
       if (gone) { count[type === "Link" ? "links" : type === "FileAttachment" ? "files" : "comments"]++; if (ref instanceof PDFRef) context.delete(ref); }
       return !gone;
     })));

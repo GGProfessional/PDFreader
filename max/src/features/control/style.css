@@ -1,0 +1,64 @@
+.control-anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; }
+/* Tool wheel */
+.control-cover { position: fixed; inset: 0; z-index: 60; touch-action: none; }
+.control-wheel { position: absolute; width: 300px; height: 300px; outline: none; filter: drop-shadow(0 8px 22px rgb(0 0 0 / .35)); animation: control-in .09s ease-out; }
+.control-wheel > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.control-wheel > svg path { fill: var(--bar); stroke: var(--line); stroke-width: 1; }
+.control-wheel > svg path.on { fill: var(--accent); stroke: var(--accent); }
+.control-slot { position: absolute; width: 78px; height: 58px; margin: -29px 0 0 -39px; padding: 4px 2px; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: 11.5px; font-weight: 600; line-height: 1.15; }
+.control-slot span { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-align: center; }
+.control-slot.on { color: var(--on-accent); }
+.control-slot:focus-visible { outline: none; }
+.control-slot.control-off:not(.on) { color: var(--mute); }
+.control-slot.control-off .i { opacity: .5; }
+.control-hub { position: absolute; left: 103px; top: 103px; width: 94px; height: 94px; border-radius: 50%; display: grid; place-items: center; background: var(--bar); border: 1px solid var(--line); }
+.control-hub > span { display: none; padding: 6px; font-size: 12px; font-weight: 650; line-height: 1.2; text-align: center; overflow: hidden; max-height: 100%; }
+.control-hub.control-named > span { display: block; }
+.control-hub.control-named .icon:not(:focus-visible) { display: none; }
+@keyframes control-in { from { opacity: 0; transform: scale(.82); } }
+/* Gestures */
+.control-gesture { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.control-gesture svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.control-trail, .control-trail-under { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.control-trail-under { stroke: var(--on-accent); stroke-width: 7; }
+.control-gesture-name { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 18px; display: flex; gap: 12px; align-items: center; background: var(--bar); border-radius: 12px; box-shadow: var(--float); font-weight: 600; }
+.control-gesture-name:empty { display: none; }
+.control-gesture-name b { font-size: 20px; }
+.control-gesture-name.control-off span { color: var(--mute); }
+/* Dragging the page */
+.control-can-pan .view-box, .control-can-pan .view-box * { cursor: grab !important; user-select: none; }
+.control-panning, .control-panning * { cursor: grabbing !important; user-select: none; }
+#views[data-tool=control-hand] .annotationLayer a { cursor: pointer; }
+/* Text cursor */
+.control-caret { position: absolute; width: 3px; border-radius: 1px; background: var(--accent); outline: 1px solid var(--on-accent); pointer-events: none !important; animation: control-blink 1.1s infinite; }
+@keyframes control-blink { 0%, 62% { opacity: 1; } 63%, 100% { opacity: 0; } }
+/* Two-key shortcuts */
+.control-hint { position: absolute; right: 22px; bottom: 18px; padding: 12px 16px; display: grid; gap: 6px; background: var(--bar); border-radius: 12px; box-shadow: var(--float); }
+.control-hint kbd { display: inline-block; min-width: 24px; margin-right: 10px; padding: 1px 6px; text-align: center; background: var(--field); border-radius: 5px; color: var(--ink); font-weight: 600; }
+/* Windows */
+.control-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 6px 26px; }
+.control-list.one { grid-template-columns: 1fr; }
+.control-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 6px; border-radius: 7px; }
+dialog .control-row { margin-inline: -6px; }
+.control-row > span:first-child { flex: 1; }
+.control-row select { width: 180px; min-width: 0; }
+.control-list.one .control-row select { flex: 1; width: auto; }
+.control-row.keys > span { flex: none; color: var(--mute); }
+.control-row input.control-key { width: 84px; text-align: center; font-weight: 600; cursor: pointer; }
+.control-row.on { background: var(--accent); color: var(--on-accent); }
+.control-row.on select { color: var(--ink); background: var(--bar); }
+.control-arrows { display: inline-block; min-width: 38px; font-size: 16px; }
+.control-keys { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; }
+.control-keys dt { font-weight: 650; white-space: pre; }
+.control-keys dd { margin: 0; }
+.control-pad-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: center; }
+.control-tips { margin: 0; padding-left: 18px; display: grid; gap: 7px; }
+.control-pad-svg { width: 100%; font-size: 13px; font-weight: 700; }
+.control-pad-svg text { fill: var(--ink); pointer-events: none; }
+.control-pad-svg .control-small { font-size: 9px; }
+.control-pad-line { fill: none; stroke: var(--mute); stroke-width: 2; }
+.control-pad-part { fill: var(--field); stroke: var(--ink); stroke-width: 1.6; }
+.control-pad-part.on { fill: var(--accent); }
+.control-pad-part.on + text { fill: var(--on-accent); }
+@media (max-width: 640px) { .control-pad-top { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .control-wheel, .control-caret { animation: none; } }

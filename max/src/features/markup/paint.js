@@ -1,6 +1,6 @@
 /* Draws annotations on the pages, as SVG. */
 import { svg } from "../../core/api.js";
-import { bounds, live, map, measureLabel, safeColor, safeImage, UNDER, upright } from "./model.js";
+import { bounds, live, map, measureLabel, safeColor, safeImage, turnOf, UNDER, upright } from "./model.js";
 
 const n = (value) => (Number.isFinite(value) ? Math.round(value * 100) / 100 : 0);
 export const FONT = "Helvetica, Arial, 'Liberation Sans', sans-serif";
@@ -51,6 +51,7 @@ const curvePath = (list) => list.map(({ from, control, to }, i) => `${i ? "" : `
 
 /** One annotation as an SVG group in PDF units. turn: the page's own rotation. */
 export function draw(a, doc, turn) {
+  turn = turnOf(a, turn);
   const color = safeColor(a.color), width = n(a.width) || 1;
   const g = svg("g", { opacity: a.type === "redact" ? undefined : a.opacity ?? 1, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" });
   const line = (d, more = {}) => g.append(svg("path", { d, ...more }));
@@ -114,12 +115,12 @@ export function handlesOf(a) {
   return ["image", "signature", "stamp"].includes(a.type) ? corners : [...corners, ["s", mx, y1], ["e", x2, my], ["n", mx, y2], ["w", x1, my]];
 }
 const each = (doc, page) => doc.saved.annotations.filter((a) => a.page === page && !live.hidden.has(a.id));
-const turnOf = (view, page) => view.pageView(page).pdfPage?.rotate ?? 0;
+const pageTurn = (view, page) => view.pageView(page).pdfPage?.rotate ?? 0;
 function paintSome(under) {
   return ({ view, doc, page, viewport, root }) => {
     const list = each(doc, page).filter((a) => UNDER.has(a.type) === under);
     if (!list.length) return;
-    const g = canvasFor(root, viewport), turn = turnOf(view, page);
+    const g = canvasFor(root, viewport), turn = pageTurn(view, page);
     for (const a of list) { try { g.append(draw(a, doc, turn)); } catch (error) { console.warn("An annotation could not be drawn:", error); } }
   };
 }
@@ -131,7 +132,7 @@ export const layers = [
     const items = live.items.filter((a) => a.page === page), chosen = [...live.selected].map((id) => live.items.find((a) => a.id === id) ?? doc.saved.annotations.find((a) => a.id === id)).filter((a) => a?.page === page);
     const frame = live.extra?.page === page ? live.extra.rect : null;
     if (!items.length && !chosen.length && !frame) return;
-    const g = canvasFor(root, viewport), turn = turnOf(view, page), px = 1 / (viewport.scale || 1);
+    const g = canvasFor(root, viewport), turn = pageTurn(view, page), px = 1 / (viewport.scale || 1);
     for (const a of items) g.append(draw(a, doc, turn));
     const box = ([x1, y1, x2, y2], pad, className) => g.append(svg("rect", { class: className, x: x1 - pad, y: y1 - pad, width: x2 - x1 + 2 * pad, height: y2 - y1 + 2 * pad, "stroke-width": 1.5 * px, "stroke-dasharray": `${4 * px} ${3 * px}` }));
     if (frame) box(frame, 0, "markup-frame");

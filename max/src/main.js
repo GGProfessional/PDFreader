@@ -7,7 +7,7 @@ import { start } from "./core/desktop.js";
 import { redraw } from "./core/shell.js";
 import features from "virtual:features";
 
-setDocumentCheck(() => !!api.app.tab);
+setDocumentCheck(() => api.app.doc);
 warmUp();
 // A feature that fails must not take the reader down with it.
 for (const [name, feature] of features) { try { feature.setup?.(api); } catch (error) { console.error(`Feature "${name}" could not start:`, error); } }

@@ -1,5 +1,5 @@
 /* Speed reader: one word at a time in one place, so the eyes do not have to move. */
-import { app, clamp, el, iconButton, overlay, prefs } from "../../core/api.js";
+import { app, clamp, el, iconButton, on, overlay, prefs } from "../../core/api.js";
 import { pageBlocks } from "./text.js";
 
 /** The letter the eye should rest on, a little left of the middle. */
@@ -8,14 +8,16 @@ const focusAt = (word) => { const letters = word.replace(/[^\p{L}\p{N}]+$/u, "")
 export function open() {
   const { doc, view } = app;
   const words = []; // { text, page, sentence, wait }
-  let at = 0, playing = false, timer = 0, nextPage = view.page, loading = null, sentence = 0, closed = false;
+  const start = view.page;
+  let at = 0, playing = false, timer = 0, nextPage = start, loading = null, sentence = 0, closed = false;
   const [left, focus, right] = [el("span"), el("b"), el("span")];
-  const word = el("div", { className: "rd-word", "aria-live": "off" }, left, focus, right), context = el("p", { className: "rd-context note" }), info = el("output", { className: "note" });
+  const word = el("div", { className: "rd-word", "aria-live": "off" }, left, focus, right), context = el("p", { className: "rd-context note", dir: "auto" }), info = el("output", { className: "note" });
   const speed = el("input", { type: "range", min: 100, max: 1200, step: 10, "aria-label": "Words a minute" }), rate = el("output");
   speed.value = prefs.get("reading-speed-wpm", 320);
   speed.oninput = () => { prefs.set("reading-speed-wpm", Number(speed.value)); rate.textContent = `${speed.value} words a minute`; };
   const play = iconButton("rd-play", "Start (Space)", () => toggle(), { className: "icon rd-big" });
-  const layer = overlay({ title: "Speed reader", className: "rd-speed", onKey, onClose() { closed = true; clearTimeout(timer); const page = words[at]?.page; if (page && !view.closed && page !== view.page) view.goTo(page); } });
+  const layer = overlay({ title: "Speed reader", className: "rd-speed", onKey, onClose() { closed = true; clearTimeout(timer); leave(); const page = words[at]?.page; if (page && !view.closed && page !== view.page) view.goTo(page); } });
+  const leave = on("tab-change", () => layer.close());
   layer.root.append(el("div", { className: "rd-speed-box" }, word, context,
     el("div", { className: "row" }, iconButton("back", "Sentence back (←)", () => sentenceStep(-1)), play, iconButton("forward", "Sentence forward (→)", () => sentenceStep(1))),
     el("label", { className: "row" }, speed, rate), info));
@@ -39,11 +41,14 @@ export function open() {
   async function need(count) { while (words.length < count && nextPage <= doc.pages) await loadMore(); }
   function show() {
     const now = words[at];
-    if (!now) { left.textContent = right.textContent = ""; focus.textContent = "–"; info.textContent = "No text was found from here on."; return; }
-    const cut = focusAt(now.text);
+    if (!now) { left.textContent = right.textContent = ""; focus.textContent = "–"; context.replaceChildren(); info.textContent = "No text was found from here on. If this is a scan, text recognition can read it."; return; }
+    const whole = /[\u0590-\u08ff]/.test(now.text); // Hebrew and Arabic words stay in one piece, so that their letters keep joining
+    const cut = whole ? 0 : focusAt(now.text);
+    word.classList.toggle("rd-whole", whole);
+    word.style.fontSize = now.text.length > 18 ? `${Math.max(16, Math.round((68 * 18) / now.text.length))}px` : "";
     left.textContent = now.text.slice(0, cut);
-    focus.textContent = now.text.slice(cut, cut + 1);
-    right.textContent = now.text.slice(cut + 1);
+    focus.textContent = whole ? now.text : now.text.slice(cut, cut + 1);
+    right.textContent = whole ? "" : now.text.slice(cut + 1);
     info.textContent = `Page ${now.page} of ${doc.pages}`;
     // The whole sentence is shown while it stands still.
     const near = playing ? [] : words.slice(Math.max(0, at - 80), at + 80).filter((w) => w.sentence === now.sentence);
@@ -62,6 +67,7 @@ export function open() {
     }, (60000 / Number(speed.value)) * (words[at]?.wait ?? 1));
   }
   function toggle(on = !playing) {
+    if (on && at > 0 && at + 1 >= words.length && nextPage > doc.pages && !loading) at = 0; // again from where it began
     playing = on && words.length > 0;
     clearTimeout(timer);
     play.replaceChildren(iconButton(playing ? "rd-pause" : "rd-play", "", null).firstChild);
@@ -72,6 +78,7 @@ export function open() {
     if (playing) tick();
   }
   async function sentenceStep(by) {
+    if (!words.length) return;
     const now = words[at]?.sentence ?? 0;
     if (by > 0) { await need(at + 200); const i = words.findIndex((w) => w.sentence > now); if (i >= 0) at = i; } else {
       const first = words.findIndex((w) => w.sentence === now);

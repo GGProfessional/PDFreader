@@ -1,9 +1,11 @@
 /* The page tools, selecting and changing annotations, and the bar with colours and sizes. Loaded when first used. */
 import { $, activeTool, app, copyText, el, emit, formBox, hidePop, icon, on, openMenu, overlayOpen, setTool, showPop, toast, tool, uid } from "../../core/api.js";
-import { add, around, at, bounds, byId, change, COLOR_NAMES, COLORS, edit, hideWhileMoving, lengthOf, live, lookOf, make, map, moved, rectOf, remove, safeColor, scaleOf, setLook, showLive, strokeHit, summary, TEXT_TYPES, toFront, TYPES, UNDER, upright } from "./model.js";
+import { add, around, at, bounds, byId, change, COLOR_NAMES, COLORS, edit, hideWhileMoving, lengthOf, live, lookOf, make, map, moved, rectOf, remove, safeColor, scaleOf, setLook, showLive, strokeHit, summary, TEXT_TYPES, toFront, turnOf, TYPES, UNDER, upright } from "./model.js";
 import { HANDLE, handlesOf, LINE, wrapText } from "./paint.js";
 
-const turnOf = ({ pageView }) => pageView.pdfPage?.rotate ?? 0;
+const pageTurn = ({ pageView }) => pageView.pdfPage?.rotate ?? 0;
+/** Makes an annotation that is upright for the reader, also when the view is turned. */
+const makeHere = (type, { page, view }, parts) => { const turn = view.viewer.pagesRotation; return make(type, page, { ...parts, ...(turn ? { turn } : {}) }); };
 const pixel = ({ pageView }) => 1 / (pageView.viewport.scale || 1);
 const clearLive = () => { live.hidden = new Set(); showLive(live.doc, []); };
 
@@ -25,7 +27,7 @@ export function pick(item) {
 const movable = (a) => !a.rects;
 /** Makes a text box as high as its text. */
 export function fitText(a, turn) {
-  const { w, m } = upright(a.rect, turn), size = a.size ?? 14;
+  const { w, m } = upright(a.rect, turnOf(a, turn)), size = a.size ?? 14;
   return { ...a, rect: rectOf(map(m, 0, 0), map(m, w, wrapText(a.text, size, w).length * size * LINE + size * 0.15)) };
 }
 
@@ -71,7 +73,7 @@ tool({
       live.selected = new Set([...drag.before, ...doc.saved.annotations.filter((a) => { const [x1, y1, x2, y2] = bounds(a); return a.page === point.page && x1 < frame[2] && x2 > frame[0] && y1 < frame[3] && y2 > frame[1]; }).map((a) => a.id)]);
       return showLive(doc, [], { page: point.page, rect: frame });
     }
-    if (drag.kind === "resize") { const [a] = drag.items; drag.now = [resize(a, drag.handle, point.x, point.y, ["image", "signature", "stamp"].includes(a.type) !== e.shiftKey, turnOf(point))]; return showLive(doc, drag.now); }
+    if (drag.kind === "resize") { const [a] = drag.items; drag.now = [resize(a, drag.handle, point.x, point.y, ["image", "signature", "stamp"].includes(a.type) !== e.shiftKey, pageTurn(point))]; return showLive(doc, drag.now); }
     if (drag.kind !== "move" || !drag.items.length) return;
     if (!drag.now && Math.hypot(dx, dy) < 3 * pixel(point)) return;
     if (!drag.now) hideWhileMoving(drag.items.map((a) => a.id));
@@ -95,8 +97,8 @@ tool({
 
 /* ---- The small toolbar at the selected annotations */
 function dots(current, choose) {
-  const row = el("span", { className: "markup-dots", role: "group", "aria-label": "Colour" }, ...COLORS.map((color, i) => el("button", { type: "button", className: "icon markup-dot", title: COLOR_NAMES[i], "aria-label": COLOR_NAMES[i], "aria-pressed": color === current, onclick: () => { mark(color); choose(color); } }, el("i", { style: { background: color } }))));
-  const custom = el("input", { type: "color", value: safeColor(current), title: "Another colour", "aria-label": "Another colour" });
+  const row = el("span", { className: "markup-dots", role: "group", "aria-label": "Color" }, ...COLORS.map((color, i) => el("button", { type: "button", className: "icon markup-dot", title: COLOR_NAMES[i], "aria-label": COLOR_NAMES[i], "aria-pressed": color === current, onclick: () => { mark(color); choose(color); } }, el("i", { style: { background: color } }))));
+  const custom = el("input", { type: "color", value: safeColor(current), title: "Another color", "aria-label": "Another color" });
   custom.onchange = () => { mark(custom.value); choose(custom.value); };
   const mark = (color) => row.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", COLORS[i] === color));
   row.append(custom);
@@ -135,7 +137,7 @@ export function showEdit() {
   ].filter(Boolean)));
   const node = el("div", { className: "markup-edit" },
     items.length > 1 ? el("small", { textContent: `${items.length} selected` }) : first.comment && el("p", { className: "markup-comment", textContent: first.comment }),
-    has(items, "color") && dots(first.color, (color) => save({ color }, "colour")),
+    has(items, "color") && dots(first.color, (color) => save({ color }, "color")),
     (has(items, "width") || has(items, "size") || has(items, "opacity")) && el("div", { className: "markup-row" },
       has(items, "width") && slider("Width", { min: 0.5, max: UNDER.has(first.type) ? 40 : 20, step: 0.5, value: first.width }, (width) => preview({ width }), (width) => save({ width }, "width")),
       has(items, "size") && slider("Size", { min: 6, max: 72, step: 1, value: first.size ?? 14 }, (size) => preview({ size }), (size) => save({ size }, "text size")),
@@ -168,7 +170,7 @@ export async function editComment(items) {
 }
 export async function setScale(doc, line = null) {
   const known = line?.type === "measure" ? lengthOf(line.points) : 0, now = scaleOf(doc);
-  const made = await formBox({ title: "Measuring scale", submit: "Set", intro: known ? "How long is the selected line in reality? All measurements in this file follow." : "Say what one centimetre on the paper is in reality. To use a known length instead, measure it first, then choose “Set the scale” for that line.",
+  const made = await formBox({ title: "Measuring scale", submit: "Set", intro: known ? "How long is the selected line in reality? All measurements in this file follow." : "Say what one centimeter on the paper is in reality. To use a known length instead, measure it first, then choose “Set the scale” for that line.",
     fields: [{ name: "length", label: known ? "Real length" : "1 cm on paper is", type: "number", min: 0, step: "any", value: known ? +(known * now.factor).toFixed(3) : +((now.factor * 72) / 2.54).toFixed(4) }, { name: "unit", label: "Unit", value: now.unit, placeholder: "cm, m, km, ft" }],
     check: (v) => (!(v.length > 0) ? "Enter a length above 0." : !v.unit.trim() ? "Enter a unit, such as m." : null) });
   if (!made) return;
@@ -181,10 +183,10 @@ export async function setScale(doc, line = null) {
 export function writeText(view, a, isNew = false) {
   const { doc } = view;
   setTool(null);
-  const { div, viewport, pdfPage } = view.pageView(a.page), turn = pdfPage.rotate, [x1, y1, x2, y2] = a.rect;
-  const p = viewport.convertToViewportPoint(x1, y1), q = viewport.convertToViewportPoint(x2, y2), percent = (v, all) => `${(v / all) * 100}%`;
+  const { div, viewport, pdfPage } = view.pageView(a.page), turn = pdfPage.rotate, whole = turnOf(a, turn), { w, m } = upright(a.rect, whole);
+  const corner = viewport.convertToViewportPoint(...map(m, 0, 0)), percent = (v, all) => `${(v / all) * 100}%`;
   const field = el("textarea", { className: "markup-write", value: a.text ?? "", "aria-label": "Text on the page", spellcheck: false, style: {
-    left: percent(Math.min(p[0], q[0]), viewport.width), top: percent(Math.min(p[1], q[1]), viewport.height), width: percent(Math.max(Math.abs(p[0] - q[0]), 40), viewport.width), color: safeColor(a.color), fontSize: `${(a.size ?? 14) * viewport.scale}px`, lineHeight: LINE } });
+    left: percent(corner[0], viewport.width), top: percent(corner[1], viewport.height), width: percent(Math.max(w * viewport.scale, 40), viewport.width), transformOrigin: "0 0", transform: `rotate(${viewport.rotation - whole}deg)`, color: safeColor(a.color), fontSize: `${(a.size ?? 14) * viewport.scale}px`, lineHeight: LINE } });
   const grow = () => { field.style.height = "0"; field.style.height = `${field.scrollHeight + 2}px`; };
   let open = true;
   const stop = [];
@@ -263,7 +265,7 @@ for (const type of ["rect", "ellipse", "cover", "redact"]) {
 }
 for (const type of ["line", "arrow", "measure"]) tool({
   id: `markup-${type}`, cursor: "crosshair", stop: drop,
-  down(point) { shape = make(type, point.page, { points: [xy(point), xy(point)] }); draw(point.view); },
+  down(point) { shape = makeHere(type, point, { points: [xy(point), xy(point)] }); draw(point.view); },
   move(point, e) { if (!shape) return; shape.points = [shape.points[0], e.shiftKey ? straight(shape.points[0], xy(point)) : xy(point)]; draw(point.view); },
   up({ view }) { if (shape && lengthOf(shape.points) < 3) return drop(); finishShape(view); },
 });
@@ -273,9 +275,9 @@ let corners = null; // { view, type, page, points, time }
 function endCorners(closed) {
   const now = corners;
   corners = null;
-  if (now && now.points.length >= (now.type === "area" ? 3 : 2)) { shape = make(now.type, now.page, { points: now.points, ...(now.type === "poly" ? { closed: closed && now.points.length > 2 } : {}) }); if (!shape.closed) delete shape.fill; finishShape(now.view); } else drop();
+  if (now && now.points.length >= (now.type === "area" ? 3 : 2)) { shape = makeHere(now.type, now, { points: now.points, ...(now.type === "poly" ? { closed: closed && now.points.length > 2 } : {}) }); if (!shape.closed) delete shape.fill; finishShape(now.view); } else drop();
 }
-const showCorners = (next) => { const { view, type, page, points } = corners; const all = next ? [...points, next] : points; shape = make(type, page, { points: all, closed: false }); delete shape.fill; if (type === "area" && all.length < 3) shape = { ...shape, type: "poly" }; draw(view); };
+const showCorners = (next) => { const { view, type, page, points } = corners; const all = next ? [...points, next] : points; shape = makeHere(type, { view, page }, { points: all, closed: false }); delete shape.fill; if (type === "area" && all.length < 3) shape = { ...shape, type: "poly" }; draw(view); };
 for (const type of ["poly", "area"]) tool({
   id: `markup-${type}`, cursor: "crosshair",
   down(point) {
@@ -292,9 +294,9 @@ for (const type of ["poly", "area"]) tool({
 });
 
 tool({ id: "markup-text", cursor: "text", stop: drop,
-  down(point) { shape = make("text", point.page, { rect: rectOf(xy(point), xy(point)), text: "" }); this.from = xy(point); },
+  down(point) { shape = makeHere("text", point, { rect: rectOf(xy(point), xy(point)), text: "" }); this.from = xy(point); },
   up(point) {
-    const a = shape, turn = turnOf(point);
+    const a = shape, turn = a && turnOf(a, pageTurn(point));
     shape = null;
     if (!a) return;
     a.rect = rectOf(this.from, xy(point));
@@ -304,7 +306,7 @@ tool({ id: "markup-text", cursor: "text", stop: drop,
   } });
 tool({ id: "markup-note", cursor: "copy", stop: drop,
   async down(point) {
-    const a = make("note", point.page, { rect: around(...xy(point), 22, 22, turnOf(point)), text: "" }), { doc } = point.view;
+    const a = makeHere("note", point, { rect: around(...xy(point), 22, 22), text: "" }), { doc } = point.view;
     setTool(null);
     const made = await formBox({ title: "Sticky note", submit: "Add", fields: [{ name: "comment", label: "Note", type: "textarea" }, { name: "tags", label: "Tags", hint: "Separate tags with commas." }], check: (v) => (v.comment.trim() ? null : "Write something first.") });
     if (made) add(doc, [{ ...a, comment: made.comment.trim(), tags: made.tags.split(",").map((tag) => tag.trim().slice(0, 40)).filter(Boolean) }]);
@@ -314,9 +316,9 @@ tool({ id: "markup-note", cursor: "copy", stop: drop,
 let item = null;
 export function putDown(next) { item = next; if (activeTool() === "markup-place") setTool(null); setTool("markup-place"); }
 const placed = (point) => {
-  const [x1, y1, x2, y2] = point.pageView.pdfPage.view, turn = turnOf(point), [pw, ph] = turn % 180 ? [y2 - y1, x2 - x1] : [x2 - x1, y2 - y1];
+  const [x1, y1, x2, y2] = point.pageView.pdfPage.view, turn = turnOf({ turn: point.view.viewer.pagesRotation }, pageTurn(point)), [pw, ph] = turn % 180 ? [y2 - y1, x2 - x1] : [x2 - x1, y2 - y1];
   const k = Math.min(1, (pw * 0.8) / item.w, (ph * 0.8) / item.h);
-  return make(item.type, point.page, { ...item.parts, rect: around(...xy(point), item.w * k, item.h * k, turn).map(round) });
+  return makeHere(item.type, point, { ...item.parts, rect: around(...xy(point), item.w * k, item.h * k, turn).map(round) });
 };
 tool({ id: "markup-place", cursor: "copy",
   hover(point) { if (item && point.pageView.pdfPage) showLive(point.view.doc, [placed(point)]); },
@@ -368,21 +370,31 @@ on("tool-change", (id) => {
 });
 
 /* ---- Keys for the selected annotations. Before the reader's own shortcuts, which use the same keys for pages. */
-let clipboard = [];
+let clipboard = [], pasted = 0;
+addEventListener("copy", () => { clipboard = []; }); // something else was copied since
+/** Puts what was copied on the current page, a little further each time, and never beside the paper. */
+async function paste() {
+  const { doc, view } = app, page = view.page, [x1, y1, x2, y2] = (await doc.pdf.getPage(page)).view;
+  if (app.view !== view) return;
+  const by = clipboard[0].page === page || pasted ? 10 * ++pasted : 0, items = clones(clipboard, page, by), all = items.map(bounds);
+  const [l, b, r, t] = [Math.min(...all.map((q) => q[0])), Math.min(...all.map((q) => q[1])), Math.max(...all.map((q) => q[2])), Math.max(...all.map((q) => q[3]))];
+  const dx = r > x2 ? Math.max(x2 - r, x1 - l) : Math.max(0, x1 - l), dy = b < y1 ? Math.min(y1 - b, y2 - t) : Math.min(0, y2 - t);
+  place(items.map((a) => moved(a, (x, y) => [x + dx, y + dy])));
+}
 addEventListener("keydown", (e) => {
   if (!app.doc || overlayOpen() || document.querySelector("dialog[open]") || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
   const items = chosen(), ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), take = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (corners && (e.key === "Enter" || e.key === "Backspace")) { take(); if (e.key === "Enter") endCorners(corners.type === "area"); else if (corners.points.length > 1) { corners.points.pop(); showCorners(); } else { corners = null; drop(); } return; }
-  if (ctrl && key === "v" && clipboard.length && activeTool() === "markup-select") { take(); return place(clones(clipboard, app.view.page, 10)); }
+  if (ctrl && key === "v" && !e.shiftKey && clipboard.length && (!activeTool() || activeTool() === "markup-select")) { take(); return paste(); }
   if (!items.length || $("menu").contains(e.target)) return;
   if (e.key === "Delete" || e.key === "Backspace") { take(); return erase(); }
   if (e.key === "Escape") { if (activeTool()) return; take(); return select([]); }
   if (ctrl && key === "d") { take(); return duplicate(); }
-  if (ctrl && key === "c" && getSelection().isCollapsed) { take(); clipboard = items.filter(movable); return toast(clipboard.length ? "Copied. Ctrl+V puts it on the current page." : "This kind of annotation belongs to its text.", { ms: 2200 }); }
+  if (ctrl && key === "c" && getSelection().isCollapsed) { take(); clipboard = items.filter(movable); pasted = 0; return toast(clipboard.length ? "Copied. Ctrl+V puts it on the current page." : "This kind of annotation belongs to its text.", { ms: 2200 }); }
   const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
   if (step && !ctrl && !e.altKey && items.every(movable) && !$("pop").contains(e.target)) { take(); const k = e.shiftKey ? 10 : 1; edit(app.doc, items, (a) => moved(a, (x, y) => [x + step[0] * k, y + step[1] * k]), "move"); showLive(app.doc, []); hidePop(); }
 }, true);
-on("tab-change", () => { if (live.selected.size || activeTool()?.startsWith("markup-")) { live.selected = new Set(); if (activeTool()?.startsWith("markup-")) setTool(null); hidePop(); } });
+on("tab-change", ({ half }) => { if (half && activeTool()) { live.selected = new Set(); return; } /* the pen stays in the hand from one half of a split view to the other */ if (live.selected.size || activeTool()?.startsWith("markup-")) { live.selected = new Set(); if (activeTool()?.startsWith("markup-")) setTool(null); hidePop(); } });
 addEventListener("pointerdown", (e) => { // a click beside a selected highlight lets it go
   if (activeTool() || !live.selected.size || $("pop").contains(e.target) || $("menu").contains(e.target) || e.target.closest("dialog, .dock")) return;
   live.selected = new Set();

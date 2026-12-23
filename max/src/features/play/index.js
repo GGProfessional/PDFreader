@@ -27,26 +27,29 @@ async function setLook(id) {
   look = look === id ? null : id;
   showLook(look);
 }
+let opening = false; // a second click while a game gets ready does not open it twice
+const once = (run) => async (from) => { if (opening) return; opening = true; try { await run(from); } finally { opening = false; } };
 const game = (id, title, label, icon, order, keywords, run) => ({ id: `play-${id}`, title, label, icon, order, keywords, group: "Play", ribbon: "play", run });
+const big = (...args) => { const made = game(...args); return { ...made, run: once(made.run) }; };
 
 export default {
   setup() {
     command(
-      game("book", "Read as a 3D book", "3D book", "play-book", 1, "flip pages turn leaf", async () => (await import("./book.js")).open()),
-      game("galaxy", "Fly through all pages", "Page galaxy", "play-galaxy", 2, "3d space sphere tunnel wall overview stars", async () => (await import("./galaxy.js")).open()),
-      game("bricks", "Brick breaker with this page", "Brick breaker", "play-bricks", 3, "game breakout arkanoid ball words", async () => (await import("./breaker.js")).open()),
-      game("gravity", "Let the words fall off the page", "Gravity", "play-gravity", 4, "physics letters drop throw", async () => (await import("./gravity.js")).open()),
-      game("typing", "Typing race", "Typing race", "play-typing", 5, "speed keyboard wpm game", async () => (await import("./typing.js")).open()),
-      game("wordsearch", "Word search puzzle", "Word search", "play-search", 6, "game letters grid", async () => (await import("./wordsearch.js")).open()),
-      game("guess", "Guess the word", "Guess the word", "play-guess", 7, "game letters five tries", async () => (await import("./guess.js")).open()),
+      big("book", "Read as a 3D book", "3D book", "play-book", 1, "flip pages turn leaf", async () => (await import("./book.js")).open()),
+      big("galaxy", "Fly through all pages", "Page galaxy", "play-galaxy", 2, "3d space sphere tunnel wall overview stars", async () => (await import("./galaxy.js")).open()),
+      big("bricks", "Brick breaker with this page", "Brick breaker", "play-bricks", 3, "game breakout arkanoid ball words", async () => (await import("./breaker.js")).open()),
+      big("gravity", "Let the words fall off the page", "Gravity", "play-gravity", 4, "physics letters drop throw", async () => (await import("./gravity.js")).open()),
+      big("typing", "Typing race", "Typing race", "play-typing", 5, "speed keyboard wpm game", async () => (await import("./typing.js")).open()),
+      big("wordsearch", "Word search puzzle", "Word search", "play-search", 6, "game letters grid", async () => (await import("./wordsearch.js")).open()),
+      big("guess", "Guess the word", "Guess the word", "play-guess", 7, "game letters five tries", async () => (await import("./guess.js")).open()),
       { ...game("looks", "Change how the pages look, for fun", "Looks", "play-look", 8, "effects filter crt matrix vhs blueprint rainbow snow", (from) => {
         openMenu(from instanceof Element ? from : $("palette-open"), [...LOOKS.map(([id, name]) => [name, () => setLook(id), "", look === id]), null, ["Normal", () => setLook(look), "", !look]]);
       }), checked: () => !!look },
       ...LOOKS.map(([id, name]) => ({ id: `play-look-${id}`, title: `Look: ${name}`, group: "Play", icon: "play-look", keywords: "effect fun", checked: () => look === id, run: () => setLook(id) })),
       { ...game("sounds", "Background sounds and music", "Sounds", "play-sound", 9, "rain noise fire waves wind crickets lofi music relax focus ambient", async () => (await import("./mixer.js")).toggle()), when: "always", keys: "Alt+M", checked: () => !!document.querySelector(".play-mixer") },
-      game("melody", "Hear this page as a melody", "Page melody", "play-melody", 10, "music sound notes song", async () => (await import("./melody.js")).open()),
-      game("dna", "Document DNA picture", "Document DNA", "play-dna", 11, "art generative poster image unique", async () => (await import("./dna.js")).open()),
-      game("shred", "Shred this page (only for show)", "Shredder", "play-shred", 12, "destroy paper strips", async () => (await import("./shredder.js")).open()),
+      big("melody", "Hear this page as a melody", "Page melody", "play-melody", 10, "music sound notes song", async () => (await import("./melody.js")).open()),
+      big("dna", "Document DNA picture", "Document DNA", "play-dna", 11, "art generative poster image unique", async () => (await import("./dna.js")).open()),
+      big("shred", "Shred this page (only for show)", "Shredder", "play-shred", 12, "destroy paper strips", async () => (await import("./shredder.js")).open()),
       game("surprise", "Surprise me", "Surprise me", "play-dice", 13, "random page quote luck", async () => (await import("./surprise.js")).open()),
       { ...game("worm", "Bookworm on or off", "Bookworm", "play-worm", 14, "pet animal friend", async () => { prefs.set("play-worm", !prefs.get("play-worm", true)); (await import("./worm.js")).start(); }), checked: () => prefs.get("play-worm", true) },
       { ...game("worm-feed", "Feed the bookworm", undefined, "play-worm", 15, "pet word eat", async () => (await import("./worm.js")).feed()), ribbon: undefined, when: () => !!app.tab && prefs.get("play-worm", true) },
@@ -59,9 +62,10 @@ export default {
       { key: "play-game-sound", group: "Play", label: "Sounds in games", type: "checkbox", value: true },
     );
     on("celebrate", async (data) => (await import("./confetti.js")).confetti(data?.text));
-    let last = 0;
-    on("page-change", async () => {
-      if (!prefs.get("play-turn", false) || Date.now() - last < 150) return;
+    let last = 0, moved = 0;
+    for (const name of ["tab-change", "doc-ready"]) on(name, () => { moved = Date.now(); });
+    on("page-change", async ({ tab }) => {
+      if (!prefs.get("play-turn", false) || document.hidden || tab !== app.tab || Date.now() - last < 150 || Date.now() - moved < 400) return; // opening a file is not a page turn
       last = Date.now();
       (await import("./sound.js")).pageTurn();
     });

@@ -13,27 +13,36 @@ function putStamp(text, color) {
 export const stamp = (name) => putStamp(name.toUpperCase(), STAMP_COLORS[name] ?? COLORS[6]);
 export const dateStamp = () => putStamp(`RECEIVED\n${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`, "#1f5fd6");
 export async function ownStamp() {
-  const made = await formBox({ title: "Your own stamp", submit: "Use it", fields: [{ name: "text", label: "Text", type: "textarea", rows: 2, hint: "Up to four lines." }, { name: "color", label: "Colour", type: "color", value: "#e5383b" }], check: (v) => (v.text.trim() ? null : "Write the text of the stamp.") });
+  const made = await formBox({ title: "Your own stamp", submit: "Use it", fields: [{ name: "text", label: "Text", type: "textarea", rows: 2, hint: "Up to four lines." }, { name: "color", label: "Color", type: "color", value: "#e5383b" }], check: (v) => (v.text.trim() ? null : "Write the text of the stamp.") });
   if (made) putStamp(made.text.trim().split("\n").slice(0, 4).map((line) => line.slice(0, 60)).join("\n"), safeColor(made.color));
 }
 
+/** How light the paper is at every place of a photo. A shadow over the paper must not be taken for ink. */
+function paperOf(p, width, height) {
+  const size = Math.max(8, Math.ceil(Math.max(width, height) / 24)), columns = Math.ceil(width / size), rows = Math.ceil(height / size), cells = new Float32Array(columns * rows).fill(1);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const i = (y * width + x) * 4, k = Math.floor(y / size) * columns + Math.floor(x / size), light = Math.min(p[i], p[i + 1], p[i + 2]); if (light > cells[k]) cells[k] = light; }
+  // A thick line can fill a cell: its surroundings say what the paper is like there.
+  const near = cells.map((_, k) => { const cx = k % columns, cy = Math.floor(k / columns); let best = 1; for (let y = Math.max(0, cy - 1); y <= Math.min(rows - 1, cy + 1); y++) for (let x = Math.max(0, cx - 1); x <= Math.min(columns - 1, cx + 1); x++) best = Math.max(best, cells[y * columns + x]); return Math.min(best, cells[k] * 1.25 > best ? cells[k] : best); });
+  const at = (x, y) => near[Math.min(rows - 1, Math.max(0, y)) * columns + Math.min(columns - 1, Math.max(0, x))];
+  return (px, py) => { const u = px / size - 0.5, v = py / size - 0.5, x = Math.floor(u), y = Math.floor(v), a = u - x, b = v - y; return (at(x, y) * (1 - a) + at(x + 1, y) * a) * (1 - b) + (at(x, y + 1) * (1 - a) + at(x + 1, y + 1) * a) * b; };
+}
 /** Reads a picture and draws it again, so that nothing but its pixels gets into the document. */
 async function readImage(file, { limit = 1600, clear = false } = {}) {
   let picture;
   try { picture = await createImageBitmap(file); } catch { toast(`“${file.name}” is not a picture this app can read.`); return null; }
   const k = Math.min(1, limit / Math.max(picture.width, picture.height));
-  const canvas = el("canvas", { width: Math.max(1, Math.round(picture.width * k)), height: Math.max(1, Math.round(picture.height * k)) }), g = canvas.getContext("2d");
+  const canvas = el("canvas", { width: Math.max(1, Math.round(picture.width * k)), height: Math.max(1, Math.round(picture.height * k)) }), g = canvas.getContext("2d", { willReadFrequently: true });
   g.drawImage(picture, 0, 0, canvas.width, canvas.height);
   if (clear) { // paper becomes see-through, ink stays
-    const data = g.getImageData(0, 0, canvas.width, canvas.height), p = data.data;
-    for (let i = 0; i < p.length; i += 4) { const light = Math.min(p[i], p[i + 1], p[i + 2]); p[i + 3] = light > 205 ? 0 : light > 140 ? Math.min(p[i + 3], ((205 - light) / 65) * 255) : p[i + 3]; }
+    const { width, height } = canvas, data = g.getImageData(0, 0, width, height), p = data.data, paper = paperOf(p, width, height);
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) { const part = Math.min(p[i], p[i + 1], p[i + 2]) / paper(x, y); p[i + 3] *= Math.min(1, Math.max(0, (0.84 - part) / 0.24)); }
     g.putImageData(data, 0, 0);
   }
   return canvas;
 }
 /** Cuts off the empty edges. Returns null if there is nothing on the canvas. */
 function trim(canvas) {
-  const { width, height } = canvas, { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+  const { width, height } = canvas, { data } = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, width, height);
   let l = width, t = height, r = -1, b = -1;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (data[(y * width + x) * 4 + 3] > 12) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; b = y; }
   if (r < 0) return null;
@@ -42,7 +51,7 @@ function trim(canvas) {
   return out;
 }
 const smallPhoto = (canvas) => { // photographs are much smaller as JPEG; pictures with see-through parts have to stay PNG
-  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  const { data } = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return canvas.toDataURL("image/png");
   const [png, jpeg] = [canvas.toDataURL("image/png"), canvas.toDataURL("image/jpeg", 0.9)];
   return jpeg.length < png.length * 0.6 ? jpeg : png;
@@ -59,11 +68,11 @@ export async function picture(file) {
 const FONTS = [["Handwriting", "'Segoe Script', 'Bradley Hand', 'Snell Roundhand', cursive"], ["Ink", "'Ink Free', 'Segoe Print', 'Comic Sans MS', cursive"], ["Formal", "'Lucida Handwriting', 'Monotype Corsiva', 'Apple Chancery', cursive"], ["Book italic", "italic Georgia, 'Times New Roman', serif"]];
 function putSignature({ image, w, h }) { const k = Math.min(170 / w, 70 / h); putDown({ type: "signature", w: w * k, h: h * k, parts: { image } }); }
 export async function sign() {
-  const saved = ((await db.get("markup", "signatures").catch(() => null)) ?? []).filter((item) => safeImage(item.image));
+  const kept = await db.get("markup", "signatures").catch(() => null), saved = (Array.isArray(kept) ? kept : []).filter((item) => safeImage(item?.image) && item.w > 0 && item.h > 0);
   const choice = saved.length ? await dialog({ title: "Sign", body: (close) => {
     const grid = el("div", { className: "markup-saved" });
     const draw = () => grid.replaceChildren(...saved.map((item) => el("div", {}, el("button", { type: "button", className: "pick", title: "Use this signature", "aria-label": "Use this signature", onclick: () => close(item) }, el("img", { src: item.image, alt: "Your signature" })),
-      iconButton("trash", "Delete this signature", async () => { if (!(await confirmBox("Delete signature?", "It is removed from this list. Documents you already signed stay as they are.", "Delete", true))) return; saved.splice(saved.indexOf(item), 1); await db.set("markup", "signatures", saved); draw(); }, { type: "button" }))));
+      iconButton("trash", "Delete this signature", async () => { if (!(await confirmBox("Delete signature?", "It is removed from this list. Files you already signed stay as they are.", "Delete", true))) return; saved.splice(saved.indexOf(item), 1); await db.set("markup", "signatures", saved); draw(); }, { type: "button" }))));
     draw();
     return [grid, el("p", { className: "note", textContent: "Signatures are pictures, kept only on this computer. They do not prove who signed the way a digital certificate does." })];
   }, actions: [["Cancel"], ["New signature", "new", { primary: true }]] }) : "new";

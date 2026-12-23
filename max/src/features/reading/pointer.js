@@ -1,5 +1,5 @@
 /* Things that follow the pointer: ruler, line focus, magnifier. And scrolling by itself. */
-import { $, app, clamp, el, emit, getSetting, iconButton, on, prefs, renderPage } from "../../core/api.js";
+import { $, app, clamp, el, emit, getSetting, iconButton, on, overlayOpen, prefs, renderPage, ScrollMode, toast } from "../../core/api.js";
 
 const stage = $("stage"), float = $("float");
 let last = null;
@@ -42,6 +42,7 @@ function moveGlass(e = last) {
   if (!glass || !e) return;
   const view = e.target.closest?.(".view-box")?.view ?? app.view, point = view?.pointAt(e);
   glass.hidden = !point;
+  stage.classList.toggle("rd-has-glass", !!point);
   if (!point) return;
   const box = stage.getBoundingClientRect(), size = 230, ratio = devicePixelRatio || 1, power = getSetting("reading-loupe-power");
   glass.style.left = `${e.clientX - box.left - size / 2}px`;
@@ -66,7 +67,7 @@ export function setLoupe(on) {
   glass?.remove();
   glass = null;
   follow.delete(moveGlass);
-  stage.classList.toggle("rd-has-glass", on);
+  stage.classList.remove("rd-has-glass");
   if (!on) return sharp.clear();
   glass = el("div", { className: "rd-glass", hidden: true, "aria-hidden": "true" }, el("canvas"));
   float.append(glass);
@@ -74,6 +75,9 @@ export function setLoupe(on) {
   moveGlass();
 }
 stage.addEventListener("pointerleave", () => { if (glass) glass.hidden = true; });
+// The page can move below a pointer that rests.
+let moved = 0;
+for (const name of ["view-move", "tab-change", "page-render"]) on(name, () => { if (glass && last && !moved) moved = requestAnimationFrame(() => { moved = 0; if (!glass || glass.hidden && !stage.matches(":hover")) return; const { clientX, clientY } = last; moveGlass({ clientX, clientY, target: document.elementFromPoint(clientX, clientY) ?? stage }); }); });
 
 /* ---- Auto-scroll */
 let auto = null;
@@ -86,19 +90,23 @@ export function toggleAuto(state) {
   const draw = () => { pause.title = auto.paused ? "Go on (Space)" : "Pause (Space)"; pause.setAttribute("aria-label", pause.title); pause.setAttribute("aria-pressed", auto.paused); };
   const bar = el("div", { className: "rd-bar", role: "toolbar", "aria-label": "Auto-scroll" }, pause, iconButton("minus", "Slower (−)", () => changeSpeed(-5)), label, iconButton("plus", "Faster (+)", () => changeSpeed(5)), iconButton("close", "Stop (Esc)", stopAuto));
   float.append(bar);
-  auto = { bar, label, state, paused: false, draw, rest: 0, time: performance.now() };
+  auto = { bar, label, state, paused: false, draw, rest: 0, rested: 0, tab: app.tab, time: performance.now() };
   state.auto = true;
   const tick = (now) => {
     if (!auto) return;
     const { view } = app;
-    if (view && !auto.paused && !document.hidden) {
-      auto.rest += ((now - auto.time) / 1000) * prefs.get("reading-auto-speed", 30);
+    if (view && !auto.paused && !document.hidden && !overlayOpen()) {
+      auto.rest += (Math.min(200, now - auto.time) / 1000) * prefs.get("reading-auto-speed", 30);
       const whole = Math.trunc(auto.rest);
       if (whole) {
         auto.rest -= whole;
         const { box } = view, sideways = view.viewer.scrollMode === 1, before = sideways ? box.scrollLeft : box.scrollTop;
         sideways ? box.scrollBy(whole, 0) : box.scrollBy(0, whole);
-        if ((sideways ? box.scrollLeft : box.scrollTop) === before) return stopAuto(); // the end
+        if ((sideways ? box.scrollLeft : box.scrollTop) === before) { // the end of the file, or of the page that is shown alone
+          if (view.viewer.scrollMode !== ScrollMode.PAGE || view.page >= view.doc.pages) { stopAuto(); toast("That is the end of the file."); return; }
+          auto.rested += whole;
+          if (auto.rested >= Math.min(box.clientHeight, view.pageView(view.page).div.offsetHeight)) { auto.rested = 0; view.goTo(view.page + 1, null, { remember: false }); }
+        } else auto.rested = 0;
       }
     }
     auto.time = now;
@@ -116,9 +124,9 @@ function stopAuto() {
 addEventListener("keydown", (e) => {
   if (!auto || e.ctrlKey || e.altKey || document.querySelector("dialog[open], .overlay") || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
   const act = { " ": () => { auto.paused = !auto.paused; auto.draw(); }, "+": () => changeSpeed(5), "=": () => changeSpeed(5), "-": () => changeSpeed(-5), Escape: stopAuto }[e.key];
-  if (!act) return;
+  if (!act || (e.key === " " && e.target.closest?.("button") && e.target.matches(":focus-visible"))) return;
   e.preventDefault();
   e.stopPropagation();
   act();
 }, true);
-on("tab-change", ({ tab }) => { if (!tab) stopAuto(); });
+on("tabs-change", () => { if (auto && app.tab !== auto.tab) stopAuto(); });

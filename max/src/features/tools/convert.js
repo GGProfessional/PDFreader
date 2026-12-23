@@ -1,6 +1,6 @@
 /* From PDF to other formats, and the other way round. */
 import { app, el, exportPdf, formBox, pageText, pickFiles, plural, renderPage, saveFile, toast, working } from "../../core/api.js";
-import { addOutline, blobBytes, breathe, createPdf, edit, finish, pad, pageForm, pagesField, saveZip, toBlob, toBytes, withLoaded } from "./engine.js";
+import { addOutline, blobBytes, breathe, checkNumbers, createPdf, edit, finish, pad, pageForm, pagesField, saveZip, toBlob, toBytes, withLoaded } from "./engine.js";
 import { decodePicture, embedPicture } from "./stamp.js";
 import { fontFor, lineOf } from "./words.js";
 import { SIZES } from "./pages.js";
@@ -35,7 +35,7 @@ export async function toText() {
   if (!v) return;
   const parts = await working("Reading…", async (step, signal) => { const list = []; for (const [i, n] of v.list.entries()) { if (i % 50 === 0) { signal.throwIfAborted(); step(i / v.list.length); } list.push(`${v.mark ? `--- ${n} ---\n` : ""}${(await pageText(doc, n)).trim()}`); } return list; });
   if (!parts) return;
-  if (!parts.join("").trim()) return toast("No text was found. If this is a scan, recognise its text first.");
+  if (!parts.join("").trim()) return toast("No text was found. If this is a scan, recognize its text first.");
   saveFile(parts.join("\n\n"), `${doc.baseName}.txt`, "text/plain;charset=utf-8");
 }
 /** Finds lines, headings, lists and paragraphs from sizes and places: [{ kind: "h1".."h3" | "p" | "li", number?, runs: [{ text, bold, italic }], page }] */
@@ -115,7 +115,7 @@ async function toBlocks(what, make) {
   if (!v) return;
   const blocks = await working("Reading…", (step, signal) => blocksOf(doc, v.list, step, signal));
   if (!blocks) return;
-  if (!blocks.length) return toast("No text was found. If this is a scan, recognise its text first.");
+  if (!blocks.length) return toast("No text was found. If this is a scan, recognize its text first.");
   make(blocks, doc);
 }
 export const toMarkdown = () => toBlocks("Markdown", (blocks, doc) => saveFile(markdownOf(blocks), `${doc.baseName}.md`, "text/markdown;charset=utf-8"));
@@ -161,7 +161,8 @@ export async function imagesToPdf(files = null) {
   const list = files ?? (await pickFiles("image/*", true));
   if (!list.length) return;
   list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  const v = await formBox({ title: list.length === 1 ? "Picture to PDF" : `${list.length} pictures to PDF`, submit: "Make PDF", intro: list.length > 1 ? "One page for each, in the order of their names." : undefined, fields: [{ name: "paper", label: "Page size", type: "select", options: PAPER }, { name: "margin", label: "Margin (mm)", type: "number", value: 0, min: 0, max: 80 }] });
+  const margin = { name: "margin", label: "Margin (mm)", type: "number", value: 0, min: 0, max: 60 };
+  const v = await formBox({ title: list.length === 1 ? "Picture to PDF" : `${list.length} pictures to PDF`, submit: "Make PDF", intro: list.length > 1 ? "One page for each, in the order of their names." : undefined, fields: [{ name: "paper", label: "Page size", type: "select", options: PAPER }, margin], check: (now) => checkNumbers([margin], now) });
   if (!v) return;
   const failed = [];
   const tab = await working("Making the PDF…", async (step, signal) => {
@@ -173,16 +174,16 @@ export async function imagesToPdf(files = null) {
       try {
         const bitmap = await decodePicture(file); // the camera may have noted a turn, which PDF does not know
         const head = await embedPicture(made.pdf, file);
-        if (head.width !== bitmap.width || head.height !== bitmap.height) { turned = el("canvas", { width: bitmap.width, height: bitmap.height }); turned.getContext("2d").drawImage(bitmap, 0, 0); image = await made.pdf.embedJpg(await blobBytes(await toBlob(turned, "image/jpeg", 0.92))); } else image = head;
+        if (head.width !== bitmap.width || head.height !== bitmap.height) { turned = el("canvas", { width: bitmap.width, height: bitmap.height }); turned.getContext("2d").drawImage(bitmap, 0, 0); image = file.type === "image/jpeg" ? await made.pdf.embedJpg(await blobBytes(await toBlob(turned, "image/jpeg", 0.92))) : await made.pdf.embedPng(await blobBytes(await toBlob(turned))); } else image = head;
       } catch (error) { console.warn(file.name, error); failed.push(file.name); continue; }
-      const k = 72 / 96;
+      const k = Math.max(3 / Math.min(image.width, image.height), Math.min(72 / 96, 14000 / Math.max(image.width, image.height))); // PDF pages can be 3 to 14400 points
       let w = image.width * k + 2 * edge, h = image.height * k + 2 * edge;
       if (v.paper !== "fit") { [w, h] = SIZES[v.paper]; if (image.width > image.height) [w, h] = [h, w]; }
       const s = Math.min((w - 2 * edge) / image.width, (h - 2 * edge) / image.height), page = made.pdf.addPage([w, h]);
       page.drawImage(image, { x: (w - image.width * s) / 2, y: (h - image.height * s) / 2, width: image.width * s, height: image.height * s });
     }
     if (!made.pdf.getPageCount()) return null;
-    return finish(made, "", { name: `${list.length === 1 ? list[0].name.replace(/\.\w+$/, "") : "Pictures"}.pdf`, message: failed.length ? false : undefined });
+    return finish(made, "", { signal, name: `${list.length === 1 ? list[0].name.replace(/\.\w+$/, "") : "Pictures"}.pdf`, message: failed.length ? false : undefined });
   });
   if (failed.length) toast(`Not a picture that can be read: ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}`);
   return tab;
@@ -219,6 +220,22 @@ function inline(text) {
   read(text, {}, 0);
   return runs;
 }
+const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** The nearest place at or before `cut` that does not take a letter or an emoji apart; at least one letter. */
+function whole(text, cut) {
+  let end = 0;
+  for (const { index, segment } of letters.segment(text)) { if (index && index + segment.length > cut) break; end = index + segment.length; }
+  return end;
+}
+/** The text of a file, whichever way it was saved: UTF-8, UTF-16, or the older Windows letters. Signs that cannot be seen are left out. */
+export async function readText(file) {
+  const bytes = await blobBytes(file), start = (bytes[0] << 8) | bytes[1];
+  let text;
+  if (start === 0xfffe || start === 0xfeff) text = new TextDecoder(start === 0xfffe ? "utf-16le" : "utf-16be").decode(bytes);
+  else try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text = new TextDecoder("windows-1252").decode(bytes); }
+  return tidyText(text);
+}
+const tidyText = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029\f\v]/g, "\n").replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u00ad\ufeff]/g, "");
 /** Sets blocks of text on pages. Returns the made PDF and whether some lines had to become pictures. */
 export async function typeset(blocks, { paper = "A4", size = 11, title = "" } = {}, step = () => {}, signal = null) {
   const made = await createPdf(), { pdf, lib } = made;
@@ -260,6 +277,7 @@ export async function typeset(blocks, { paper = "A4", size = 11, title = "" } = 
       while (w > W - edge - left && word.text.length > 1) { // a word that is longer than the line
         let cut = Math.max(1, Math.floor((word.text.length * (W - edge - left)) / w));
         while (cut > 1 && widthOf(word.k, word.text.slice(0, cut), s) > W - edge - left) cut--;
+        cut = whole(word.text, cut);
         line.push({ ...word, text: word.text.slice(0, cut) });
         await flush();
         word = { ...word, text: word.text.slice(cut) };
@@ -288,12 +306,13 @@ export async function textToPdf(files = null) {
   const v = await formBox({ title: "How it looks", submit: "Make PDF", fields: [{ name: "paper", label: "Paper", type: "select", options: Object.keys(SIZES).map((name) => [name, name]) }, { name: "size", label: "Letter size", type: "number", value: 11, min: 6, max: 30 }, { name: "code", label: "Plain text: typewriter letters", type: "checkbox", hint: "Keeps columns of plain text files in line." }], check: (now) => (!(now.size >= 6 && now.size <= 30) ? "Enter a size from 6 to 30." : null) });
   if (!v) return;
   let last = null;
-  for (const [name, body, markdown] of text !== null ? [["Text", text, true]] : await Promise.all(list.map(async (file) => [file.name.replace(/\.\w+$/, ""), await file.text(), /\.(md|markdown)$/i.test(file.name)]))) {
+  for (const [name, body, markdown] of text !== null ? [["Text", tidyText(text), true]] : await Promise.all(list.map(async (file) => [file.name.replace(/\.\w+$/, ""), await readText(file), /\.(md|markdown)$/i.test(file.name)]))) {
     last = await working("Making the PDF…", async (step, signal) => {
       const blocks = markdown ? parseMarkdown(body) : body.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n").map((line) => ({ kind: "line", text: line, code: v.code }));
       const made = await typeset(blocks, { ...v, title: name }, step, signal);
-      return finish(made, "", { name: `${name}.pdf`, message: made.pictures ? "Some lines use letters that the built-in PDF fonts do not have. They were added as pictures, so they cannot be searched." : undefined });
+      return finish(made, "", { signal, name: `${name}.pdf`, message: made.pictures ? "Some lines use letters that the built-in PDF fonts do not have. They were added as pictures, so they cannot be searched." : undefined });
     });
+    if (!last) return null; // cancelled
   }
   return last;
 }

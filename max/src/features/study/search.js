@@ -1,5 +1,5 @@
 /* The search panel: every match in a list, more ways to search, and search in all files. */
-import { app, copyText, db, debounce, el, emit, emptyNote, found, goToHit, iconButton, isOpen, on, openMenu, openPanel, plural, prefs, reopen, saveFile, toast } from "../../core/api.js";
+import { app, copyText, db, debounce, el, emit, emptyNote, found, goToHit, iconButton, isOpen, on, openMenu, openPanel, plural, prefs, reopen, saveFile, searchPattern, toast } from "../../core/api.js";
 import { engine, NO_TEXT, searchLibrary } from "./client.js";
 import { showHits, toCsv } from "./common.js";
 
@@ -7,7 +7,7 @@ const MODES = [["exact", "Exact words"], ["fuzzy", "Allow typing mistakes"], ["n
 const HINTS = { near: "Finds places where all your words stand close together, in any order.", all: "Looks through every file you have opened before.", fuzzy: "Also finds words that are spelled a little differently." };
 const input = el("input", { type: "search", placeholder: "Search", "aria-label": "Search", autocomplete: "off", spellcheck: false });
 const mode = el("select", { "aria-label": "How to search" }, ...MODES.map(([value, label]) => el("option", { value, textContent: label })));
-const within = el("input", { type: "number", min: 1, max: 100, value: prefs.get("study-near", 10), "aria-label": "How many words apart at most" });
+const within = el("input", { type: "number", min: 1, max: 100, value: Math.min(100, Math.max(1, Number(prefs.get("study-near", 10)) || 10)), "aria-label": "How many words apart at most" });
 const nearRow = el("label", { className: "row note" }, "At most", within, "words apart");
 const flags = { matchCase: false, wholeWord: false };
 const flag = (label, title, key) => { const button = el("button", { className: "icon text", title, "aria-label": title, "aria-pressed": false, onclick: () => { flags[key] = !flags[key]; button.setAttribute("aria-pressed", flags[key]); run(); } }, label); return button; };
@@ -15,7 +15,7 @@ const caseButton = flag("Aa", "Match case", "matchCase"), wordButton = flag(el("
 const more = iconButton("more", "History and export", () => menu());
 const status = el("p", { className: "note", role: "status" });
 const list = el("div", { className: "study-hits" });
-const history = () => prefs.get("study-searches", []);
+const history = () => { const old = prefs.get("study-searches", []); return Array.isArray(old) ? old.filter((item) => typeof item?.query === "string" && MODES.some(([id]) => id === item.mode)).slice(0, 15) : []; };
 
 let mine = false, shown = null, from = 0, to = 0, ticket = 0, libraryFor = null;
 const STEP = 120;
@@ -38,6 +38,7 @@ export async function openWith(query, how = "exact") {
   input.value = query;
   mode.value = how;
   options();
+  remember(query);
   await run({ go: true });
 }
 function remember(query) { if (query.trim().length > 1) prefs.set("study-searches", [{ query, mode: mode.value }, ...history().filter((old) => old.query !== query)].slice(0, 15)); }
@@ -51,7 +52,11 @@ async function run({ go = false } = {}) {
   const { doc } = app;
   let hits = [], extra = "";
   try {
-    if (how === "exact" || how === "regex") hits = doc.index.search(query, { ...flags, regex: how === "regex", limit: 100000 });
+    if (how === "exact") hits = doc.index.search(query, { ...flags, limit: 100000 });
+    else if (how === "regex") {
+      const slow = setTimeout(() => { if (now === ticket) status.textContent = "Searching…"; }, 300);
+      try { hits = await searchPattern(doc.index, query, flags); } finally { clearTimeout(slow); }
+    }
     else {
       if (!doc.index.complete) status.textContent = "Reading the file…";
       const result = await engine(doc, how, { query, within: Number(within.value) || 10 });
@@ -59,7 +64,17 @@ async function run({ go = false } = {}) {
       if (result.few) extra = "Type two words or more.";
       if (result.words?.length) extra = `Also found: ${result.words.slice(0, 6).join(", ")}${result.words.length > 6 ? "…" : ""}`;
     }
-  } catch (error) { if (now === ticket) { status.textContent = error instanceof SyntaxError ? "This is not a valid pattern." : "The search did not work."; list.replaceChildren(); } return; }
+  } catch (error) {
+    if (now !== ticket) return;
+    if (error.name === "AbortError") return void (status.textContent = "");
+    mine = true;
+    showHits([], query);
+    mine = false;
+    shown = null;
+    status.textContent = error instanceof SyntaxError ? "This is not a valid pattern." : error.name === "SlowPattern" ? "This pattern takes too long, so the search was stopped. Try a simpler one." : "The search did not work.";
+    list.replaceChildren();
+    return;
+  }
   if (now !== ticket || app.doc !== doc) return;
   mine = true;
   showHits(hits, query);
@@ -67,8 +82,8 @@ async function run({ go = false } = {}) {
   draw(extra);
   if (go && hits.length) goToHit(found.at);
 }
-const later = debounce(run, 160);
-input.oninput = () => (["fuzzy", "near", "all"].includes(mode.value) ? later() : run());
+const later = debounce(() => run(), 160);
+input.oninput = () => (["fuzzy", "near", "regex", "all"].includes(mode.value) ? later() : run());
 input.onkeydown = (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();

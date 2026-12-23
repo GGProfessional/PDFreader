@@ -19,16 +19,19 @@ export default {
       { id: "study", title: "Study", icon: "study", side: "right", order: 20, async mount(root) { study = await import("./study.js"); study.mount(root); }, show: () => study.show() },
     );
     command(
-      { id: "study-summary", title: "Summarise this file", label: "Summary", group: "Study", icon: "summary", ribbon: "study", order: 1, keywords: "abstract short key sentences tldr", run: section("summary") },
+      { id: "study-summary", title: "Summarize this file", label: "Summary", group: "Study", icon: "summary", ribbon: "study", order: 1, keywords: "summarise abstract short key sentences tldr", run: section("summary") },
       { id: "study-ask", title: "Ask this file a question", label: "Ask", group: "Study", icon: "ask", ribbon: "study", order: 2, keys: "Ctrl+Shift+A", keywords: "question answer find passage", run: section("ask") },
       { id: "study-terms", title: "Key terms", group: "Study", icon: "facts", ribbon: "study", order: 3, keywords: "keywords topics", run: section("terms") },
       { id: "study-quiz", title: "Quiz me on this file", label: "Quiz", group: "Study", icon: "quiz", ribbon: "study", order: 4, keywords: "test questions exam", run: section("quiz") },
       { id: "study-cards", title: "Flashcards of this file", label: "Flashcards", group: "Study", icon: "cards", ribbon: "study", order: 5, keywords: "deck anki spaced repetition", run: section("cards") },
-      { id: "study-review", title: "Practise the flashcards that are due", label: "Practise", group: "Study", icon: "cards", ribbon: "study", order: 6, when: "always", keywords: "review anki spaced repetition", run: async () => (await cards()).review() },
+      { id: "study-review", title: "Practice the flashcards that are due", label: "Practice", group: "Study", icon: "cards", ribbon: "study", order: 6, when: "always", keywords: "practise review anki spaced repetition", run: async () => (await cards()).review() },
+      { id: "study-import", title: "Add flashcards from a file", group: "Study", icon: "cards", when: "always", keywords: "import csv anki deck table", run: async () => (await cards()).importCards() },
+      { id: "study-export-anki", title: "Save all flashcards for Anki", group: "Study", icon: "cards", when: "always", keywords: "export deck", run: async () => (await cards()).exportAll("anki") },
+      { id: "study-export-csv", title: "Save all flashcards as a table (CSV)", group: "Study", icon: "cards", when: "always", keywords: "export excel spreadsheet", run: async () => (await cards()).exportAll("csv") },
       { id: "study-cloud", title: "Word cloud", group: "Study", icon: "cloud", ribbon: "study", order: 7, run: async () => (await import("./cloud.js")).openCloud() },
       { id: "study-map", title: "Concept map", group: "Study", icon: "graph", ribbon: "study", order: 8, keywords: "graph network mind map", run: async () => (await import("./map.js")).openMap() },
       { id: "study-facts", title: "Find dates, amounts, links and abbreviations", label: "Facts", group: "Study", icon: "facts", ribbon: "study", order: 9, keywords: "email phone doi citation acronym abbreviation extract", run: section("facts") },
-      { id: "study-stats", title: "Statistics of the text", label: "Statistics", group: "Study", icon: "stats", ribbon: "study", order: 10, keywords: "word count reading time readability", run: section("stats") },
+      { id: "study-stats", title: "Statistics of the text", label: "Text statistics", group: "Study", icon: "stats", ribbon: "study", order: 10, keywords: "word count reading time readability", run: section("stats") },
       { id: "study-word", title: "Look up a word in this file", label: "Word lookup", group: "Study", icon: "word", ribbon: "study", order: 11, keywords: "concordance frequency", run: () => section("word")(currentSelection()?.text) },
       { id: "study-search-all", title: "Search all your files", label: "Search all files", group: "Search", icon: "search", ribbon: "study", order: 12, when: "always", keys: "Ctrl+Shift+F", keywords: "library everywhere", run: async () => { const text = currentSelection()?.text ?? ""; (await import("./search.js")).openWith(text, "all"); } },
     );
@@ -45,7 +48,7 @@ export default {
     on("card-add", async (card) => (await cards()).addCard(card));
     let marks = null;
     on("find-change", () => { if (found.hits.length && !marks) marks = import("./marks.js").then((m) => m.draw()); });
-    const due = statusItem({ id: "study-due", title: "Practise these flashcards now", run: async () => (await cards()).review() });
+    const due = statusItem({ id: "study-due", title: "Practice these flashcards now", run: async () => (await cards()).review() });
     on("ready", () => setTimeout(async () => { await idle(); (await cards()).showDue(due); }, 1500));
   },
 };
