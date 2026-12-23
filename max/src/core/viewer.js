@@ -187,6 +187,7 @@ export class View {
   }
   /** Goes to a page. With a point { x, y } in PDF units, that point comes near the top. */
   goTo(page, point = null, { remember = true } = {}) {
+    if (!this.pageView(1)) return void this.pagesReady.then(() => { if (!this.closed) this.goTo(page, point, { remember: false }); }); // still opening
     if (remember && page !== this.page) this.remember();
     this.viewer.update();
     if (!point) this.viewer.currentPageNumber = clamp(page, 1, this.doc.pages);

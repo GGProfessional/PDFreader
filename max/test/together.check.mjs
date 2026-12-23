@@ -165,7 +165,7 @@ const keep = (b, paths, split = false) => async () => {
   await open(...paths);
   await page.evaluate(({ name, other }) => { const tab = (n) => folio.app.tabs.find((t) => t.doc.name === n); folio.showTab(tab(name)); if (other) folio.splitWith(tab(other)); }, { name: names[0], other: split && names[1] });
 };
-const toClose = async (page) => (await every(page)).filter((id) => !/^(theme-|page-|scroll-|zoom-|reading-tint-|fit-)/.test(id));
+const toClose = async (page) => (await every(page)).filter((id) => !/^(theme-|page-|scroll-|zoom-|reading-tint-|fit-|reopen-tab$|guide-sample$)/.test(id)); // the last two open a tab
 const every = (page) => page.evaluate(() => folio.commands().map(({ id }) => id));
 
 /** Starts each command and closes its document a moment later. */
@@ -463,7 +463,8 @@ async function memory(b) {
       if (!i || i % 5 === 0) { const now = await measure(); list.push(now); first ??= now; }
     }
     const last = list.at(-1), text = list.map((m) => `${m.mb} MB, ${m.nodes} nodes, ${m.listeners} listeners, ${m.workers} workers`).join("; ");
-    must(last.mb < first.mb + 12 && last.workers <= first.workers && last.nodes < first.nodes + 1500 && last.listeners < first.listeners + 100, text);
+    // The first time fills some caches. After that it must not grow.
+    must(last.mb < list[1].mb + 6 && last.mb < first.mb + 25 && last.workers <= first.workers && last.nodes < first.nodes + 1500 && last.listeners < first.listeners + 100, text);
     return text;
   });
 }

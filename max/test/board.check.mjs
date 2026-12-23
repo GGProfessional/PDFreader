@@ -52,7 +52,7 @@ try {
   await page.locator(".toast", { hasText: "already" }).waitFor();
   await openBoard();
   await shot("collected");
-  await page.waitForFunction(() => !document.querySelector(".toast"));
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren());
   // Back to the page
   const second = list.find((i) => i.src.page === 2);
   await page.mouse.click(...await centre(second));

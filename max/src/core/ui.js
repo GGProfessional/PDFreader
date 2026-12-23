@@ -12,10 +12,12 @@ export function toast(message, { undo, action = undo && ["Undo", undo], ms = act
   box.append(node);
   if (box.showPopover) { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); } // above an open dialog
   requestAnimationFrame(() => node.classList.add("show"));
-  const wait = () => { clearTimeout(timer); timer = setTimeout(close, ms); };
-  const hold = () => clearTimeout(timer); // it does not go away while the person is on it
-  Object.assign(node, { onpointerenter: hold, onfocusin: hold, onpointerleave: wait, onfocusout: wait });
-  wait();
+  // It does not go away while the person is on it. A pointer that only lies where it appeared does not count.
+  // Asked when the time is up, not kept from events: the browser does not always say that the pointer left.
+  let touched = false;
+  node.onpointermove = () => { touched = true; };
+  const wait = (time) => { timer = setTimeout(() => { if ((touched && node.matches(":hover")) || node.contains(document.activeElement)) wait(1000); else close(); }, time); };
+  wait(ms);
   return close;
 }
 

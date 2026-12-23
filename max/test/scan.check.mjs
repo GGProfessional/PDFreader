@@ -375,13 +375,14 @@ async function difficult() {
   // The searchable copy, opened again as a file of its own
   const copy = await savedFile(() => run("scan-save"));
   writeFileSync(join(folder, "copy.pdf"), copy.bytes);
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren()); // the offer for an earlier file
   await open(join(folder, "copy.pdf"));
   await page.waitForFunction(() => folio.app.doc.name === "copy.pdf" && folio.app.doc.index.complete);
   const again = await page.evaluate(() => [folio.app.doc.index.search("grandfather").map((hit) => hit.page).join(), folio.app.doc.index.search("detailed map of the island").length, document.querySelectorAll(".toast.show").length && [...document.querySelectorAll(".toast.show")].some((t) => /looks like a scan/.test(t.textContent))]);
   check("a searchable PDF opens with its text", again[0] === "1,2,3,4,5,6" && again[1] === 6 && !again[2], again);
 
   // Closing the tab while its pages are read
-  const openAs = (name, code, only) => page.evaluate(async ([name, code, only]) => { const lib = await folio.pdfLib(), pdf = await lib.PDFDocument.load(window.hard), id = lib.PDFHexString.of(code.repeat(16)); pdf.context.trailerInfo.ID = pdf.context.obj([id, id]); if (only) for (let n = pdf.getPageCount(); n > 0; n--) if (n !== only) pdf.removePage(n - 1); await folio.openBytes(await pdf.save(), name); }, [name, code, only]);
+  const openAs = (name, code, only) => page.evaluate(async ([name, code, only]) => { const lib = await folio.pdfLib(), pdf = await lib.PDFDocument.load(window.hard), id = lib.PDFHexString.of(code.repeat(16)); pdf.context.trailerInfo.ID = pdf.context.obj([id, id]); if (only) for (let n = pdf.getPageCount(); n > 0; n--) if (n !== only) pdf.removePage(n - 1); await folio.openBytes((window.made ??= {})[name] ??= await pdf.save(), name); }, [name, code, only]); // the same bytes the second time: made again, the file would have another date in it
   await openAs("closing.pdf", "1f");
   await page.waitForFunction(() => folio.app.doc.name === "closing.pdf" && folio.app.doc.index.complete);
   await run("scan-recognise-all");

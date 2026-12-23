@@ -422,6 +422,7 @@ try {
   await page.locator(".library-nav button", { hasText: "Thesis" }).first().click();
   ok("a collection shows its PDFs", await page.locator(".library-card").count() === 1);
   await page.locator(".library-nav button", { hasText: "All PDFs" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".library-card").length > 1);
   await menu("report-12", "Rename");
   await page.locator("dialog[open] .content input").fill("Harbour, the long one");
   await answer("Rename");

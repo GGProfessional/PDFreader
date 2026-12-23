@@ -31,7 +31,7 @@ async function draw(argument) {
     root.replaceChildren();
     if (!words) { content.dataset.empty = "1"; return root.append(emptyNote("No text", NO_TEXT)); }
     await sections[current](root, doc, argument);
-  } catch (error) { if (now === ticket) { root.replaceChildren(emptyNote("That did not work", "Try again, or open the file again.")); console.error(error); } }
+  } catch (error) { if (now === ticket) { root.replaceChildren(emptyNote("That did not work", "Try again, or open the file again.")); if (!error?.closed) console.error(error); } }
 }
 
 const sections = {

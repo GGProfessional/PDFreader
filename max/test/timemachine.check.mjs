@@ -102,6 +102,7 @@ try {
   const place = Number(await range.inputValue());
   await page.waitForTimeout(250);
   check("the replay runs", Number(await range.inputValue()) > place);
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren()); // a message can lie over the buttons for a moment
   await page.locator("#timemachine-replay button", { hasText: "Whole PDF" }).click();
   await page.locator("#timemachine-replay select").selectOption("8");
   await page.waitForFunction(() => /^5 of 5/.test(document.querySelector("#timemachine-replay output").textContent) && document.querySelector("#timemachine-replay button").title === "Play");

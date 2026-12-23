@@ -79,7 +79,11 @@ jobs:
 
   features:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: # every group on a computer of its own, so that they do not slow each other down
+        checks: [automate board cite control core, guide hostile library markup odd-files, play reading scan speedtest, study timemachine tools, together]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,7 +102,8 @@ jobs:
       - name: Check every feature in a browser
         run: |
           failed=0
-          for check in test/*.check.mjs; do
+          for name in ${{ matrix.checks }}; do
+            check="test/$name.check.mjs"
             echo "::group::$check"
             timeout 300 node "$check" || { failed=1; echo "::error::$check failed"; }
             echo "::endgroup::"

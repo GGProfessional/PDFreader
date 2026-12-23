@@ -94,7 +94,7 @@ export async function open() {
       if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
       textures.set(n, texture);
       while (textures.size > 22) { const old = [...textures.keys()].find((key) => !wanted.includes(key)); if (old === undefined) break; if (textures.get(old) !== blank) gl.deleteTexture(textures.get(old)); textures.delete(old); }
-    } catch (error) { console.warn(`Page ${n} could not be drawn:`, error); textures.set(n, blank); } finally { loading.delete(n); if (!layer.closed) { feed(); layer.wake(); } }
+    } catch (error) { if (!layer.closed && !doc.closed) console.warn(`Page ${n} could not be drawn:`, error); textures.set(n, blank); } finally { loading.delete(n); if (!layer.closed) { feed(); layer.wake(); } }
   };
   const feed = () => { for (const n of wanted) { if (loading.size >= 2) return; if (!textures.has(n) && !loading.has(n)) load(n); } };
 

@@ -121,7 +121,6 @@ export async function openFile(file, options = {}) {
   const look = options.background || options.page || app.split ? null : showLook(source);
   try {
     const { parser, renderer } = takeWorkers();
-    pdfjs.GlobalWorkerOptions.rendererPorts = [renderer];
     const worker = pdfjs.PDFWorker.create({ port: parser });
     let task;
     destroy = async () => { await task?.destroy().catch(() => {}); worker.destroy(); parser.terminate(); renderer.terminate(); };
@@ -130,6 +129,7 @@ export async function openFile(file, options = {}) {
     const bytes = large ? null : await source.bytes();
     const contents = fingerprint(source, bytes).catch(() => null); // starts before PDF.js takes the bytes away
     const data = large ? { range: rangeReader(source), disableAutoFetch: true, disableStream: true, rangeChunkSize: 2 ** 18 } : { data: bytes, disableAutoFetch: true }; // the view asks for the pages itself, see measurePages
+    pdfjs.GlobalWorkerOptions.rendererPorts = [renderer]; // right before it is used: another file that opens at the same time must not take it
     task = pdfjs.getDocument({ ...PDF_OPTIONS, ...data, worker });
     let cancelled = false, password, tries = 0;
     task.onPassword = async (submit, reason) => {
@@ -235,16 +235,23 @@ export function splitWith(tab) {
   emit("tabs-change");
 }
 const reading = new WeakMap(); // PDF -> what to call when it closes
-/** PDF.js never answers someone who is reading the text of a page when the file closes. This makes sure that they hear of it. */
+const ASKS = /^(get|has|save)[A-Z]/, OF_PAGE = ["getTextContent", "getOperatorList"]; // the viewer asks for the rest, and looks after itself
+/** PDF.js never answers someone who is reading a file when it closes. This makes sure that they hear of it. */
 function watchReaders(pdf) {
-  const stops = new Set(), get = pdf.getPage.bind(pdf), known = new WeakSet();
+  const stops = new Set(), known = new WeakSet();
   reading.set(pdf, stops);
+  const watch = (owner, name) => {
+    const ask = owner[name].bind(owner);
+    owner[name] = (...options) => {
+      const answer = ask(...options);
+      return typeof answer?.then !== "function" ? answer : new Promise((done, stop) => { stops.add(stop); answer.then(done, stop).finally(() => stops.delete(stop)); });
+    };
+  };
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(pdf))) if (ASKS.test(name) && typeof pdf[name] === "function") watch(pdf, name);
+  const get = pdf.getPage;
   pdf.getPage = async (n) => {
     const page = await get(n);
-    if (known.has(page)) return page;
-    known.add(page);
-    const read = page.getTextContent.bind(page);
-    page.getTextContent = (options) => new Promise((done, stop) => { stops.add(stop); read(options).then(done, stop).finally(() => stops.delete(stop)); });
+    if (!known.has(page)) { known.add(page); for (const name of OF_PAGE) if (typeof page[name] === "function") watch(page, name); }
     return page;
   };
 }
@@ -253,7 +260,7 @@ function retire({ pdf, index }) {
   const error = Object.assign(new DOMException("The PDF was closed.", "AbortError"), { closed: true }), gone = async () => { throw error; };
   index.fail(error);
   for (const stop of reading.get(pdf) ?? []) stop(error);
-  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(pdf))) if (/^(get|has|save)[A-Z]/.test(name)) pdf[name] = gone;
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(pdf))) if (ASKS.test(name)) pdf[name] = gone;
 }
 addEventListener("unhandledrejection", (e) => { if (e.reason?.closed) e.preventDefault(); });
 const closed = [];

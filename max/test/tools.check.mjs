@@ -299,7 +299,7 @@ await check("organiser asks before changes are lost", async () => {
   await run("tools-organise"); await page.waitForSelector(".tools-page canvas");
   await pages.nth(2).click(); await page.keyboard.press("Delete");
   for (const leave of [() => page.keyboard.press("Escape"), () => page.locator(".tools-organise header button").click(), () => pages.nth(4).dblclick()]) {
-    await leave(); await ask.waitFor(); await dialog.locator("footer button", { hasText: "Cancel" }).click();
+    await leave(); await ask.waitFor(); await dialog.locator("footer button", { hasText: "Cancel" }).click(); await ask.waitFor({ state: "detached" });
     same(await pages.count(), 11, "pages after Cancel");
   }
   await page.keyboard.press("Escape"); await ask.waitFor(); await dialog.locator("footer button", { hasText: "Close" }).click();
@@ -498,7 +498,7 @@ await check("one page, and cancelling half-way", async () => {
   for (const [id, count] of [["tools-reverse", 1], ["tools-per-sheet", 1], ["tools-booklet", 2], ["tools-rotate", 1], ["tools-repair", 1]]) { await only1(single); const r = await result(async () => { await run(id); if (!["tools-reverse", "tools-repair"].includes(id)) await submit(); }); same(r.count, count, id); }
   await run("tools-delete"); await submit(); await page.locator(".toast", { hasText: "at least one page" }).waitFor();
   await only1(file("long.pdf", await report(300)));
-  for (const start of [async () => { await run("tools-gray"); await submit(); }, async () => { await run("tools-images"); await submit(); }, async () => { await run("tools-split"); await submit(); }, async () => { await run("tools-per-sheet"); await submit(); }]) {
+  for (const start of [async () => { await run("tools-gray"); await submit(); }, async () => { await run("tools-images"); await submit(); }, async () => { await run("tools-split"); await submit(); }]) { // several pages per sheet is done before Cancel can be pressed
     await start();
     await page.locator(".working button").click();
     await page.waitForFunction(() => !document.querySelector(".working"));

@@ -392,7 +392,7 @@ try {
     }
   });
   await check("every page colour", async () => {
-    await page.evaluate(() => { folio.showTab(folio.app.tabs.find((tab) => tab.doc.name === "report.pdf")); folio.app.view.goTo(1); });
+    await page.evaluate(() => { folio.showTab(folio.app.tabs.find((tab) => tab.doc.name === "report.pdf")); folio.app.doc.saved.annotations = []; folio.app.doc.changed("annotations"); folio.app.view.goTo(1); }); // a red box drawn earlier is not ink
     await page.waitForTimeout(400);
     const pixels = async () => { const box = await page.locator('.view-box[data-slot=full] .page[data-page-number="1"]').boundingBox(); const data = (await page.screenshot({ clip: { x: box.x + 40, y: box.y + 80, width: 500, height: 80 } })).toString("base64"); return page.evaluate(async (text) => { const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${text}`)).blob()); const c = new OffscreenCanvas(500, 80).getContext("2d"); c.drawImage(image, 0, 0); const { data: d } = c.getImageData(0, 0, 500, 80); const paper = [d[0], d[1], d[2]]; let ink = paper, far = 0; for (let i = 0; i < d.length; i += 4) { const away = Math.abs(d[i] - paper[0]) + Math.abs(d[i + 1] - paper[1]) + Math.abs(d[i + 2] - paper[2]); if (away > far) { far = away; ink = [d[i], d[i + 1], d[i + 2]]; } } return [paper, ink]; }, data); };
     const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -461,7 +461,7 @@ try {
   await check("presentation: wide and tall pages, every key", async () => {
     await page.evaluate(() => { folio.showTab(folio.app.tabs.find((tab) => tab.doc.name === "odd.pdf")); folio.app.view.goTo(60); });
     await run("reading-present");
-    const at = (n) => page.waitForFunction((text) => document.querySelector(".rd-present output").textContent === text && document.querySelector(".rd-slide canvas"), `${n} / 64`, { timeout: 9000 }).catch(async () => { throw new Error(`${await page.locator(".rd-present output").first().textContent()} instead of ${n}`); });
+    const at = (n) => page.waitForFunction((text) => document.querySelector(".rd-present output")?.textContent === text && document.querySelector(".rd-slide canvas"), `${n} / 64`, { timeout: 9000 }).catch(async () => { throw new Error(`${await page.locator(".rd-present output").first().textContent()} instead of ${n}`); });
     await at(60);
     for (const [key, n] of [["ArrowRight", 61], ["ArrowDown", 62], ["PageDown", 63], ["Space", 64], ["ArrowRight", 64], ["ArrowLeft", 63], ["ArrowUp", 62], ["PageUp", 61], ["Backspace", 60], ["Enter", 61], ["Shift+Space", 60], ["Home", 1], ["ArrowLeft", 1], ["End", 64], ["Shift+Space", 63]]) { await page.keyboard.press(key); await at(n); }
     for (const [n, ratio] of [[61, 2.5], [62, 0.25], [5, 595 / 842]]) {
