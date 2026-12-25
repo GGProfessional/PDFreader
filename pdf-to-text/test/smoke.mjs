@@ -1,12 +1,13 @@
 // Opens the app (or an installed copy given as an argument) and reads a PDF with a typed page and a scanned page.
 import { _electron } from "playwright-core";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const exe = process.argv[2];
 const executablePath = exe || createRequire(import.meta.url)("electron");
-const args = exe ? [] : [fileURLToPath(new URL("..", import.meta.url)), ...(process.platform === "linux" ? ["--no-sandbox"] : [])];
-const app = await _electron.launch({ executablePath, args });
+const args = exe ? [] : [resolve(fileURLToPath(new URL("..", import.meta.url)))];
+const app = await _electron.launch({ executablePath, args, chromiumSandbox: process.getuid?.() !== 0, timeout: 60000 });
 const page = await app.firstWindow();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
