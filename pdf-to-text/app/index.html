@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src blob: data:; font-src blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<title>PDF to text</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/webp">
+<header><h1>PDF to text</h1><div class="row">
+<label class="pick" for="file">Open</label>
+<details><summary>Options</summary><div id="menu">
+<label><input type="checkbox" id="join" checked>Join broken lines</label>
+<label><input type="checkbox" id="nums">Leave out page numbers</label>
+<label><input type="checkbox" id="force">Read every page as a picture</label>
+</div></details></div></header>
+<div id="drop">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h4"/></svg>
+<h2>Drop a PDF</h2><p>Scans and unselectable text work too. Your file stays on this device.</p>
+<div class="row"><label class="pick main" for="file">Choose file</label><button id="sample">Try a sample</button></div>
+</div>
+<main id="work" hidden>
+<div id="bar"><div class="row"><div><div id="name"></div><div id="msg" role="status"></div></div><div class="row"><button id="stop" hidden>Stop</button><button id="copy">Copy</button><button id="save" class="main" hidden>Save .txt</button></div></div><progress id="prog" max="1" value="0"></progress></div>
+<div class="wrap"><p id="key"><mark>Highlighted words</mark> were hard to read. Check names and numbers too. You can edit any text.</p><div id="pages"></div></div>
+</main>
+<script src="vendor/tesseract.min.js"></script>
+<script type="module" src="renderer.js"></script>
+</body>
+</html>

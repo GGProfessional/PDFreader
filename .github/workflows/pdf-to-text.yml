@@ -1,0 +1,47 @@
+name: PDF to text installer
+
+on:
+  push:
+    branches: [pdf-to-text, main]
+    paths: ["pdf-to-text/**", ".github/workflows/pdf-to-text.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pdf-to-text
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies without running their scripts
+        run: npm ci --ignore-scripts
+      - name: Download Electron (checked against its published checksums)
+        run: node node_modules/electron/install.js
+      - name: Test the app
+        run: npm test
+      - name: Build the installer
+        run: npm run dist
+      - name: Install it and read a PDF
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/PDF-to-text-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'PDF to text.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'The app was not installed' }
+          Get-Process 'PDF to text' -ErrorAction SilentlyContinue | Stop-Process -Force
+          node test/smoke.mjs $exe.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-to-text-windows
+          path: pdf-to-text/release/PDF-to-text-Setup-*.exe
+          if-no-files-found: error

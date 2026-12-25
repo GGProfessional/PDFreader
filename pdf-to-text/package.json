@@ -1,0 +1,65 @@
+{
+  "name": "pdf-to-text",
+  "productName": "PDF to text",
+  "version": "1.0.0",
+  "description": "Get the text out of PDFs and scans, on your own computer.",
+  "author": "GGProfessional",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "start": "npm run vendor && electron .",
+    "test": "npm run vendor && node test/smoke.mjs",
+    "dist": "npm run vendor && electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "pdfjs-dist": "6.5.438",
+    "playwright-core": "1.66.1",
+    "tesseract.js": "5.1.1",
+    "tesseract.js-core": "5.1.1"
+  },
+  "build": {
+    "appId": "app.pdftotext",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.mjs",
+      "app/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "npmRebuild": false,
+    "artifactName": "PDF-to-text-Setup-${version}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always"
+    }
+  },
+  "overrides": {
+    "tar": "8.1.12",
+    "plist": "6.0.1",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "minimatch@^10.0.0": "11.0.21",
+    "@electron/universal": {
+      "minimatch@^9.0.0": "11.0.21"
+    }
+  }
+}
