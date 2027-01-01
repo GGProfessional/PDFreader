@@ -73,6 +73,7 @@ jobs:
             release/smoke.png
           if-no-files-found: error
       - name: Build a newer version to update to
+        shell: bash # PowerShell splits these options at their dots
         run: npx --no-install electron-builder --win --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
       - name: Update the installed app
         shell: pwsh
