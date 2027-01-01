@@ -16,7 +16,7 @@ The app does not update itself. To update, install a newer release over the old 
 
 - Opens PDFs by drag and drop, from the file picker, or by double-clicking them in Explorer
 - Search, page thumbnails, contents, zoom, rotation, bookmarks, printing and text extraction
-- Highlights: select text and choose **Highlight**
+- Highlights: select text and click a color. Click a highlight later to change its color or remove it
 - Notes: one panel with tabs, beside any PDF you read
 - Light and dark mode, and keyboard shortcuts (press `?` for the list)
 
@@ -49,7 +49,7 @@ npm run dist     # build the Windows installer into release/
 | `desktop/` | The Windows app around the page |
 | `test/` | Tests of the app, and a check of the finished installer |
 
-To publish a version, change `version` in `package.json`, then publish a [new release](https://github.com/GGProfessional/PDFreader/releases/new) with a matching tag such as `v1.0.1`. GitHub builds and tests the installer and adds it to the release a few minutes later.
+To publish a version, change `version` in `package.json`, then publish a [new release](https://github.com/GGProfessional/PDFreader/releases/new) with a matching tag such as `v1.1.0`. GitHub builds and tests the installer and adds it to the release a few minutes later.
 
 ## Third-party software
 
