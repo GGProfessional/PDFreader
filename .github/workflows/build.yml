@@ -81,10 +81,10 @@ jobs:
           # A throwaway certificate lets the test stand in for GitHub on this machine only.
           $root = New-SelfSignedCertificate -Subject 'CN=Folio update test' -KeyUsage CertSign -TextExtension '2.5.29.19={critical}{text}ca=1' -CertStoreLocation Cert:\LocalMachine\My
           $site = New-SelfSignedCertificate -DnsName github.com, api.github.com, release-assets.githubusercontent.com -Signer $root -CertStoreLocation Cert:\LocalMachine\My
-          Export-Certificate $root -FilePath "$env:RUNNER_TEMP\root.cer" | Import-Certificate -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Export-Certificate -Cert $root -FilePath "$env:RUNNER_TEMP\root.cer" | Import-Certificate -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $env:CERTIFICATE = "$env:RUNNER_TEMP\site.pfx"
           $env:CERTIFICATE_PASSWORD = [guid]::NewGuid().ToString()
-          Export-PfxCertificate $site -FilePath $env:CERTIFICATE -Password (ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force) | Out-Null
+          Export-PfxCertificate -Cert $site -FilePath $env:CERTIFICATE -Password (ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force) | Out-Null
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Folio.exe | Select-Object -First 1
           Get-Process Folio -ErrorAction SilentlyContinue | Stop-Process -Force
           node test/update.mjs $exe.FullName release release-next
