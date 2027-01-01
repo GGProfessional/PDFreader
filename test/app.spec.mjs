@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 import { expect, test } from "@playwright/test";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pickVersion } from "../desktop/releases.mjs";
 import { documentReady, launch, selectLines, tempFolder, writePdf, useProxy } from "./helpers.mjs";
 
 const LINES = ["The harbour was quiet before the storm.", "A lantern moved along the old stone wall.", "Nobody saw who carried it."];
@@ -69,9 +70,9 @@ test("the page is locked down", async () => {
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
   });
 
-  // No Node.js and nothing but the one bridge function.
+  // No Node.js and nothing but the two bridge functions.
   expect(await page.evaluate(() => [typeof require, typeof process, typeof module, typeof Buffer])).toEqual(["undefined", "undefined", "undefined", "undefined"]);
-  expect(await page.evaluate(() => Object.keys(window.folioDesktop))).toEqual(["onOpenFile"]);
+  expect(await page.evaluate(() => Object.keys(window.folioDesktop))).toEqual(["onOpenFile", "onUpdateReady"]);
   const preferences = await app.evaluate(({ BrowserWindow }) => {
     const { sandbox, contextIsolation, nodeIntegration, webSecurity } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     return { sandbox, contextIsolation, nodeIntegration, webSecurity };
@@ -180,7 +181,7 @@ test("damaged files are refused politely", async () => {
   await app.close();
 });
 
-test("the app itself contacts nobody", async () => {
+test("the reader itself contacts nobody", async () => {
   const contacted = [];
   const server = createServer((socket) => { socket.on("error", () => {}); socket.once("data", (data) => { contacted.push(data.toString("latin1").split("\r\n")[0]); socket.destroy(); }); });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -212,4 +213,22 @@ test("closing waits for a file that is still being saved", async () => {
   await started;
   await closed;
   expect(statSync(saved).size).toBe(size);
+});
+
+test("an update is chosen from the right releases and announced", async () => {
+  const { app, page } = await launch(tempFolder());
+  const release = (tag, more = {}) => ({
+    tag_name: tag, draft: false, prerelease: false,
+    assets: ["latest.yml", `Folio-Setup-${tag.slice(1)}.exe`].map((name) => ({ name, state: "uploaded" })), ...more,
+  });
+  const pick = (...releases) => pickVersion(releases, "1.9.0");
+  expect(pick(release("v1.9.1"), release("v1.10.0"), release("v1.9.2"))).toBe("1.10.0");
+  expect(pick(release("v1.9.0"), release("v1.8.9"), release("v0.99.99"))).toBe(null);
+  // Another app in the same repository, unfinished releases and odd tags.
+  expect(pick(release("max-v9.0.0"), release("v9.0.0", { draft: true }), release("v9.0.0", { prerelease: true }), release("v9.0.0", { assets: [] }),
+    release("v9.0.0", { assets: [{ name: "latest.yml", state: "uploaded" }, { name: "Folio-Setup-9.0.0.exe", state: "starter" }] }), release("v9.0"), release("v9.0.0/../x"))).toBe(null);
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("update-ready", "9.9.9"));
+  await expect(page.locator("#toast")).toHaveText("Folio 9.9.9 is ready. It installs when you close the app.");
+  await app.close();
 });

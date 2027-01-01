@@ -3,7 +3,7 @@
  *
  * PDFs are untrusted. The page that opens them runs in a sandbox without Node.js, cannot reach the
  * network, cannot navigate anywhere, and can ask this process for one thing only: a PDF that the
- * person opened from their file manager. See SECURITY.md.
+ * person opened from their file manager. Updates run apart from it, in updates.mjs. See SECURITY.md.
  */
 import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
@@ -11,6 +11,7 @@ import { createReadStream, readFileSync, statSync, writeFileSync } from "node:fs
 import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { startUpdates } from "./updates.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOME = "app://reader/";
@@ -193,5 +194,6 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null); // the page has its own menus and shortcuts
     openFromArguments(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd());
     createWindow();
+    startUpdates((version) => win?.webContents.send("update-ready", version));
   });
 }

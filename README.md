@@ -1,6 +1,6 @@
 # Folio
 
-A PDF reader for Windows with highlights and notes. Everything stays on your computer: there is no account, no server and no tracking.
+A PDF reader for Windows with highlights and notes. Everything stays on your computer: there is no account, no server and no tracking. The app goes online only to get its own updates from GitHub.
 
 ## Install
 
@@ -10,7 +10,11 @@ A PDF reader for Windows with highlights and notes. Everything stays on your com
 
 To open PDFs with Folio by default, right-click a PDF, choose **Open with > Choose another app**, pick Folio and select **Always**.
 
-The app does not update itself. To update, install a newer release over the old one. Your notes and highlights stay.
+## Updates
+
+From version 1.2.0, the app updates itself. Each time it opens, it asks GitHub for a newer release, downloads it in the background, and installs it when you close the app. Your notes and highlights stay. Without a connection it just tries again next time.
+
+Version 1.1.0 and older cannot do this, so install 1.2.0 over them by hand once.
 
 ## What it does
 
@@ -46,11 +50,11 @@ npm run dist     # build the Windows installer into release/
 | --- | --- |
 | `src/` | The reader page: HTML, CSS and JavaScript |
 | `scripts/build.mjs` | Packs the page, PDF.js and the font into `dist/pdf-reader.html`, which also works alone in a browser |
-| `desktop/` | The Windows app around the page |
-| `test/` | Tests of the app, and a check of the finished installer |
+| `desktop/` | The Windows app around the page, and its updates |
+| `test/` | Tests of the app, and checks of the finished installer and of a real update |
 
-To publish a version, change `version` in `package.json`, then publish a [new release](https://github.com/GGProfessional/PDFreader/releases/new) with a matching tag such as `v1.1.0`. GitHub builds and tests the installer and adds it to the release a few minutes later.
+To publish a version, change `version` in `package.json`, then publish a [new release](https://github.com/GGProfessional/PDFreader/releases/new) with a matching tag such as `v1.2.0`. GitHub builds and tests the installer and adds it to the release a few minutes later. Installed apps then update to it. The tag and the version have to match, or they will not see it.
 
 ## Third-party software
 
-[PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0), [Electron](https://www.electronjs.org) (MIT) and [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) (SIL OFL 1.1). Licence texts are in `licenses/` and are installed with the app.
+[PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0), [Electron](https://www.electronjs.org) (MIT), [electron-updater](https://www.electron.build/auto-update) (MIT) and [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) (SIL OFL 1.1). Licence texts are in `licenses/` and are installed with the app.

@@ -38,11 +38,11 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(timer); timer = setTimeout(fn, ms, ...args); };
 }
 let toastTimer;
-function toast(message, undo) {
+function toast(message, undo, time = undo ? 7000 : 3800) {
   $("toast").replaceChildren(message, ...(undo ? [el("button", { textContent: "Undo", onclick: () => { $("toast").classList.remove("show"); undo(); } })] : []));
   $("toast").classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").classList.remove("show"), undo ? 7000 : 3800);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), time);
 }
 
 /* ------------------------------------------------------------------ 1. Boot */
@@ -1640,7 +1640,7 @@ addEventListener("drop", (e) => {
 
 showRecents();
 
-/* The desktop app: PDFs opened from the file manager arrive through its preload script. */
+/* The desktop app: PDFs opened from the file manager, and news of an update, arrive through its preload script. */
 if (window.folioDesktop) {
   $("privacy").textContent = "Your files, highlights and notes stay on this computer. Nothing is uploaded.";
   window.folioDesktop.onOpenFile(async ({ url, name }) => {
@@ -1648,4 +1648,5 @@ if (window.folioDesktop) {
       openFile(new File([await (await fetch(url)).blob()], name, { type: "application/pdf" }));
     } catch (error) { console.error(error); toast(`“${name}” could not be opened.`); }
   });
+  window.folioDesktop.onUpdateReady((version) => toast(`Folio ${version} is ready. It installs when you close the app.`, null, 8000));
 }
