@@ -616,7 +616,7 @@ function showMarks() {
       el("button", { className: "icon", title: "Remove highlight", "aria-label": "Remove highlight", onclick: () => removeHighlight(item) }, icon("close"))));
   const empty = (textContent) => el("p", { className: "empty", textContent });
   $("panel-marks").replaceChildren(
-    el("h3", { textContent: "Highlights" }), ...(highlights.length ? highlights : [empty("Select text on a page, then choose Highlight.")]),
+    el("h3", { textContent: "Highlights" }), ...(highlights.length ? highlights : [empty("Select text on a page, then pick a color.")]),
     el("h3", { textContent: "Bookmarks" }), ...(bookmarks.length ? bookmarks : [empty("Use the bookmark button to keep your place.")]));
 }
 async function toggleMark(n = viewer.currentPageNumber) {
@@ -758,17 +758,18 @@ function highlightsChanged() {
   showMarks();
 }
 
-function addHighlight() {
+/** Highlights the selected text, in the colour used last unless another one is given. */
+function addHighlight(color = store.get("color", "yellow")) {
   const range = selectedRange();
   const parts = range ? measure(range) : [];
   if (!parts.length) return toast("Select some text on the page first.");
-  const item = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, color: store.get("color", "yellow"), text: cleanText(getSelection().toString()), parts };
-  const box = visibleBox(range);
+  const item = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, color, text: cleanText(getSelection().toString()), parts };
+  store.set("color", color);
   state.saved.highlights.push(item);
   getSelection().removeAllRanges();
+  hidePop();
   highlightsChanged();
   keepStorage();
-  if (box) showEditPop(item, box);
 }
 function removeHighlight(item) {
   const { id } = state;
@@ -818,13 +819,15 @@ function placePop(box) {
   pop.style.left = `${Math.max(stage.left + 8, Math.min(box.left + box.width / 2 - width / 2, stage.right - width - 8))}px`;
 }
 const popButton = (name, label, action) => el("button", { onclick: action }, icon(name), label);
+const colorName = (color) => color[0].toUpperCase() + color.slice(1);
+const colorButton = (color, label, action) => el("button", { className: "color", title: colorName(color), "aria-label": label, onclick: action }, el("i", { className: `dot ${color}` }));
 function showSelectPop() {
   const range = selectedRange();
   const box = range && visibleBox(range);
   if (!box) { if (popFor === "selection") hidePop(); return; }
   popFor = "selection";
   $("pop").replaceChildren(
-    popButton("pen", "Highlight", addHighlight),
+    ...Object.keys(COLORS).map((color) => colorButton(color, `Highlight in ${color}`, () => addHighlight(color))),
     popButton("note", "Add to notes", () => {
       const part = measure(range)[0];
       quoteInNotes(cleanText(getSelection().toString()), part?.page ?? viewer.currentPageNumber);
@@ -836,10 +839,11 @@ function showSelectPop() {
 function showEditPop(item, box) {
   popFor = item;
   $("pop").replaceChildren(
-    ...Object.keys(COLORS).map((color) => el("button", {
-      className: "color", title: color[0].toUpperCase() + color.slice(1), "aria-label": `Make it ${color}`, "aria-pressed": item.color === color,
-      onclick: () => { item.color = color; store.set("color", color); highlightsChanged(); showEditPop(item, box); },
-    }, el("i", { className: `dot ${color}` }))),
+    ...Object.keys(COLORS).map((color) => {
+      const button = colorButton(color, `Make it ${color}`, () => { item.color = color; store.set("color", color); highlightsChanged(); showEditPop(item, box); });
+      button.setAttribute("aria-pressed", item.color === color);
+      return button;
+    }),
     popButton("note", "Add to notes", () => { quoteInNotes(item.text, item.parts[0].page); hidePop(); }),
     el("button", { className: "icon", title: "Remove highlight", "aria-label": "Remove highlight", onclick: () => removeHighlight(item) }, icon("trash")));
   placePop(box);
@@ -1561,7 +1565,7 @@ const plain = {
   " ": (e) => box.scrollBy({ top: box.clientHeight * (e.shiftKey ? -0.9 : 0.9), behavior: "smooth" }),
   Home: () => { viewer.currentPageNumber = 1; }, End: () => { viewer.currentPageNumber = viewer.pagesCount; },
   g: () => pageInput.focus(), w: () => setZoom("page-width"), s: () => toggleSidebar(), b: () => toggleMark(),
-  r: (e) => rotate(e.shiftKey ? -90 : 90), t: openText, h: addHighlight, i: toggleDim, "/": openFind,
+  r: (e) => rotate(e.shiftKey ? -90 : 90), t: openText, h: () => addHighlight(), i: toggleDim, "/": openFind,
 };
 addEventListener("keydown", (e) => {
   if (e.altKey || document.querySelector("dialog[open]")) return;

@@ -17,8 +17,19 @@ test("opens a PDF from the file manager, searches and remembers highlights and n
   await page.keyboard.press("Escape");
 
   await selectLines(page, 1);
-  await page.locator("#pop button", { hasText: "Highlight" }).click();
-  await expect(page.locator(".marks i")).toHaveCount(1);
+  await expect(page.locator("#pop .color")).toHaveCount(4);
+  await page.locator("#pop").getByLabel("Highlight in green").click(); // one click, and the toolbar is gone
+  await expect(page.locator(".marks i.green")).toHaveCount(1);
+  await expect(page.locator("#pop")).toBeHidden();
+  await selectLines(page, 2);
+  await page.keyboard.press("h"); // the key repeats the last colour
+  await expect(page.locator(".marks i.green")).toHaveCount(2);
+  await expect(page.locator("#pop")).toBeHidden();
+
+  const mark = await page.locator(".marks i").first().boundingBox(); // a click on a highlight still edits it
+  await page.mouse.click(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await page.locator("#pop").getByLabel("Make it pink").click();
+  await expect(page.locator(".marks i.pink")).toHaveCount(1);
   await page.locator("#pop button", { hasText: "Add to notes" }).click();
   await expect(page.locator("#notes-text")).toHaveValue(/A lantern moved along the old stone wall\.”\n\(Story \(1\) é, page 1\)/);
   await page.locator("#note-add").click();
@@ -30,7 +41,8 @@ test("opens a PDF from the file manager, searches and remembers highlights and n
   await expect(page.locator("#notes-text")).toHaveValue("Second tab");
   await page.locator(".recent").click();
   await documentReady(page, "Story (1) é.pdf");
-  await expect(page.locator(".marks i")).toHaveCount(1);
+  await expect(page.locator(".marks i.pink")).toHaveCount(1);
+  await expect(page.locator(".marks i.green")).toHaveCount(1);
   await app.close();
 });
 
