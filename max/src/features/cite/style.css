@@ -1,0 +1,55 @@
+.cite-edit { display: grid; gap: 14px; }
+.cite-out { display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.cite-out .row { flex-wrap: wrap; }
+.cite-wrap { gap: 8px; }
+.cite-result { padding: 12px 14px; border-radius: 8px; background: var(--field); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; user-select: text; min-height: 48px; }
+.cite-line { display: flex; gap: 6px; flex-wrap: wrap; }
+.cite-line span { color: var(--mute); }
+.cite-inside { user-select: text; overflow-wrap: anywhere; }
+.cite-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.cite-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 14px; align-items: start; }
+.cite-field { display: grid; gap: 4px; min-width: 0; }
+.cite-field.wide { grid-column: 1 / -1; }
+.cite-field .label { font-weight: 600; font-size: 13px; }
+.cite-field :is(input, select, textarea) { width: 100%; }
+
+.cite-bar { max-width: 980px; margin: 0 auto; padding: 14px 20px 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.cite-bar > i { flex: 1; }
+.cite-bar input[type=search] { flex: 1 1 130px; max-width: 220px; }
+.cite-under { justify-content: space-between; color: var(--mute); }
+.cite-rows { max-width: 980px; margin: 0 auto; padding: 10px 12px 60px; list-style: none; }
+.cite-row { display: flex; align-items: flex-start; gap: 4px; padding: 8px; border-radius: 8px; }
+.cite-row:hover { background: var(--hover); }
+.cite-row > input { margin: 4px 8px 0 0; flex: none; }
+.cite-row > div { flex: 1; min-width: 0; }
+.cite-row p { line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.cite-row small { overflow-wrap: anywhere; }
+.cite-row.out p { color: var(--mute); }
+.cite-row .icon { width: 30px; height: 30px; color: var(--mute); }
+.cite-entry { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: baseline; text-align: left; padding: 4px; line-height: 1.5; }
+.cite-entry b { flex: none; min-width: 26px; font-variant-numeric: tabular-nums; }
+.cite-entry span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cite-entry small { flex: none; }
+
+.cite-grid { max-width: 1240px; margin: 0 auto; padding: 14px 20px 60px; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 20px; }
+.cite-grid li { position: relative; display: flex; }
+.cite-figure { flex: 1; min-width: 0; padding: 8px; display: grid; grid-template-rows: auto 1fr auto; gap: 8px; align-content: start; text-align: left; }
+.cite-figure:hover { background: var(--hover); }
+.cite-figure > span:not(.cite-frame) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; }
+.cite-frame { height: 190px; display: grid; place-items: center; background: #fff; border-radius: 4px; box-shadow: var(--sheet); overflow: hidden; }
+.cite-frame canvas { max-width: 100%; max-height: 190px; }
+.cite-grid li > .icon { position: absolute; right: 12px; bottom: 4px; width: 30px; height: 30px; color: var(--mute); }
+
+.cite-card { position: fixed; z-index: 45; width: max-content; max-width: min(440px, calc(100vw - 24px)); max-height: min(420px, 60vh); overflow: auto; padding: 5px; background: var(--bar); border-radius: 11px; box-shadow: var(--float); }
+.cite-card button { width: 100%; padding: 7px 9px; display: flex; gap: 10px; align-items: baseline; text-align: left; line-height: 1.45; }
+.cite-card button:hover { background: var(--hover); }
+.cite-card span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cite-card small { flex: none; }
+.cite-card > small { display: block; padding: 2px 9px 6px; }
+.cite-card .cite-picture { display: grid; gap: 7px; }
+.cite-picture canvas { max-width: 100%; max-height: 270px; justify-self: center; background: #fff; border-radius: 4px; }
+.view-box.cite-over .textLayer { cursor: pointer; }
+.view-box.cite-over .textLayer span { cursor: pointer; }
+::highlight(cite-over) { background-color: rgb(0 95 255 / .2); }
+.cite-flash { position: absolute; background: rgb(255 190 0 / .32); border-radius: 3px; animation: cite-flash 3.4s forwards; }
+@keyframes cite-flash { 70% { opacity: 1; } 100% { opacity: 0; } }

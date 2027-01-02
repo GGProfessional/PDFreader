@@ -1,0 +1,27 @@
+.speedtest-page { max-width: 920px; margin: 0 auto; padding: 34px 28px 60px; display: grid; gap: 18px; }
+.speedtest h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.15; }
+.speedtest-page > p { max-width: 66ch; }
+.speedtest-results { margin: 4px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 0 30px; }
+.speedtest-results > div { padding: 14px 0 16px; border-top: 1px solid var(--line); }
+.speedtest-results dt { font-weight: 600; }
+.speedtest-results dd { margin: 2px 0 0; }
+.speedtest-results strong { font-size: 34px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; margin-right: 7px; }
+.speedtest-results .skip strong { font-size: 17px; line-height: 2.4; color: var(--mute); }
+.speedtest-results span { font-size: 15px; }
+.speedtest-line { padding: 14px 18px; border-radius: 10px; background: var(--bar); font-size: 16px; }
+.speedtest-past { display: grid; gap: 10px; margin-top: 14px; }
+.speedtest-table { overflow-x: auto; }
+.speedtest-past table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.speedtest-past :is(th, td) { padding: 6px 12px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.speedtest-past th { color: var(--mute); font-weight: 600; }
+.speedtest-past td button { padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
+.speedtest-past .on { font-weight: 700; }
+.overlay.speedtest-run { background: none; }
+.speedtest-run .overlay-root { overflow: hidden; }
+.speedtest-card { position: absolute; right: 26px; bottom: 44px; width: min(350px, calc(100vw - 32px)); padding: 16px 18px; display: grid; gap: 10px; background: var(--bar); border-radius: 14px; box-shadow: var(--float); }
+.speedtest-card ol { margin: 0; padding: 0; list-style: none; }
+.speedtest-card li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--mute); }
+.speedtest-card li.done { color: var(--ink); }
+.speedtest-card li.now { color: var(--ink); font-weight: 650; }
+.speedtest-card li.now b::after { content: "…"; }
+.speedtest-card b { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -1,0 +1,21 @@
+/* Everything a feature may use, in one place. See ARCHITECTURE.md. */
+export * from "./dom.js";
+export { on, emit } from "./bus.js";
+export { prefs, db, onFlush, keepStorage, flush } from "./store.js";
+export { command, commands, runCommand, getCommand, keysOf, isAvailable, removeCommand, keyOfEvent } from "./commands.js";
+export { toast, openMenu, closeMenu, dialog, confirmBox, formBox, working, overlay, overlayOpen, emptyNote } from "./ui.js";
+export { app, openFile, openBytes, loadPdf, showTab, closeTab, duplicateTab, splitWith, pageText, setPageTexts, renderPage, PDF_OPTIONS } from "./docs.js";
+export { layer, repaint, ScrollMode, SpreadMode } from "./viewer.js";
+export { currentSelection, clearSelection, selectionAction, showPop, hidePop, popButton, rangeRects } from "./selection.js";
+export { tool, setTool, activeTool } from "./tools.js";
+export { panel, openPanel, closePanel, togglePanel, isOpen } from "./panels.js";
+export { exportHook, exportPdf, hasChanges, saveCopy, editPdf, pdfLib } from "./export.js";
+export { saveFile, pickFiles, copyText, copyImage, parsePages } from "./files.js";
+export { statusItem, setting, getSetting, openSettings, paletteSource, openPalette, showRibbon, openFiles, score, pins, togglePin } from "./shell.js";
+export { found, openFind, closeFind, goToHit, step as findStep } from "./find.js";
+export { outlineOf, outlineFallback } from "./sidebar.js";
+export { fold, TextIndex, rawText } from "./text-index.js";
+export { searchPattern } from "./pattern.js";
+export { isDark, setTheme, themeName, THEMES } from "./theme.js";
+export { reopen, forgetFile, desktop } from "./desktop.js";
+export { pdfjs } from "./pdfjs-global.js";

@@ -1,0 +1,248 @@
+// Checks the board in a browser. Usage: node test/board.check.mjs [--dir dist] [--port 5417] [--shots folder]
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PDFDocument } from "@cantoo/pdf-lib";
+import { browse } from "./browser.mjs";
+import { mixed, report } from "./fixtures.mjs";
+
+const option = (name, fallback) => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : fallback; };
+const shots = option("--shots", ""), folder = mkdtempSync(join(tmpdir(), "board-"));
+const path = (name, bytes) => { writeFileSync(join(folder, name), bytes); return join(folder, name); };
+const files = { mixed: path("mixed.pdf", await mixed()), report: path("report.pdf", await report(12)) };
+const { page, open, errors, close } = await browse({ dir: option("--dir", "dist"), port: Number(option("--port", "5417")) });
+let bad = 0;
+const check = (label, ok, info = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${label}${info === "" ? "" : `: ${typeof info === "string" ? info : JSON.stringify(info)}`}`); };
+const run = (id) => page.evaluate((name) => { folio.runCommand(name); }, id);
+const shot = async (name, themes = ["Paper"]) => { if (!shots) return; for (const theme of themes) { await page.evaluate((t) => folio.setTheme(t), theme); await page.waitForTimeout(150); await page.screenshot({ path: join(shots, `${name}-${theme}.png`) }); } await page.evaluate(() => folio.setTheme("Paper")); };
+const openBoard = async () => { await page.evaluate(async () => { window.board = await folio.runCommand("board"); }); await page.waitForSelector(".board-canvas"); await settle(); };
+const settle = () => page.waitForTimeout(480);
+/** What is on disk: the board has to be saved by itself. */
+const saved = async () => { await page.waitForTimeout(280); return page.evaluate(async () => { const all = (await folio.db.all("board")).map(([, b]) => b); const id = folio.prefs.get("board-current"); return { all, now: all.find((b) => b.id === id) ?? all[0] }; }); };
+const items = async () => (await saved()).now?.items ?? [];
+/** The place on screen of a point on the board. */
+const place = (x, y) => page.evaluate(([px, py]) => { const { cam } = board.stats(), r = document.querySelector(".board-canvas").getBoundingClientRect(); return [r.left + (px - cam.x) * cam.z, r.top + (py - cam.y) * cam.z]; }, [x, y]);
+const centre = (item) => place(item.x + item.w / 2, item.y + item.h / 2);
+const drag = async (from, to, steps = 6) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps }); await page.mouse.up(); };
+const press = (...keys) => keys.reduce((job, key) => job.then(() => page.keyboard.press(key)), Promise.resolve());
+const picked = () => page.evaluate(() => board.stats().picked);
+const download = async (action) => { const [file] = await Promise.all([page.waitForEvent("download"), action()]); return [file.suggestedFilename(), readFileSync(await file.path())]; };
+try {
+  await open(files.mixed);
+  // From a PDF
+  const pageBox = await page.locator(".page[data-page-number='1']").boundingBox();
+  await run("board-clip");
+  await page.waitForFunction(() => folio.activeTool() === "board-clip");
+  await drag([pageBox.x + 60, pageBox.y + 50], [pageBox.x + 330, pageBox.y + 170]);
+  await page.locator(".toast", { hasText: "Added to" }).waitFor();
+  await page.keyboard.press("Escape");
+  await run("board-page");
+  await page.locator(".toast", { hasText: "Page 1 added" }).waitFor();
+  await page.evaluate(() => { const span = [...document.querySelectorAll(".page[data-page-number='1'] .textLayer span")].find((s) => s.textContent.length > 12); const range = document.createRange(); range.selectNodeContents(span); getSelection().removeAllRanges(); getSelection().addRange(range); });
+  await page.locator("#pop button[title='More for this text']").click();
+  await page.locator("#menu button", { hasText: "Add to board" }).click();
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { const { doc } = folio.app, now = Date.now(), base = { opacity: 1, comment: "", tags: [], created: now, modified: now }; doc.saved.annotations.push({ ...base, id: "h1", page: 1, type: "highlight", color: "#8fe388", rects: [[60, 700, 200, 714]], text: "A first highlight" }, { ...base, id: "h2", page: 2, type: "highlight", color: "#ffe45c", rects: [[60, 700, 200, 714]], text: "Over two pages", group: "g1", comment: "My note" }, { ...base, id: "h3", page: 3, type: "highlight", color: "#ffe45c", rects: [[60, 700, 200, 714]], text: "Over two pages", group: "g1" }); doc.changed("annotations"); });
+  await run("board-highlights");
+  await page.locator(".toast", { hasText: "2 highlights added" }).waitFor();
+  let list = await items();
+  check("a clipping, a page, a quote and highlights", list.map((i) => i.type).join() === "image,image,quote,quote,quote" && list.every((i) => i.src?.doc && i.src.page), list.map((i) => `${i.type} ${Math.round(i.w)}×${Math.round(i.h)}`));
+  check("nothing covers anything else", !list.some((a, i) => list.some((b, k) => k > i && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)));
+  await run("board-highlights");
+  await page.locator(".toast", { hasText: "already" }).waitFor();
+  await openBoard();
+  await shot("collected");
+  await page.evaluate(() => document.getElementById("toasts").replaceChildren());
+  // Back to the page
+  const second = list.find((i) => i.src.page === 2);
+  await page.mouse.click(...await centre(second));
+  await press("o");
+  await page.waitForFunction(() => !document.querySelector(".board-canvas") && folio.app.view.page === 2);
+  await page.waitForSelector(".board-flash");
+  check("a quote leads to its page", true);
+  await page.evaluate(() => folio.closeTab());
+  await openBoard();
+  const [clipX, clipY] = await place(list[0].x + 30, list[0].y + list[0].h - 10);
+  await page.mouse.click(clipX, clipY);
+  await page.waitForFunction(() => !document.querySelector(".board-canvas") && folio.app.doc?.name === "mixed.pdf" && folio.app.view.page === 1);
+  check("a clipping opens its closed file again", true);
+
+  // A second board, cards, typing
+  await openBoard();
+  await page.locator(".board-title").click();
+  await shot("menu");
+  await page.locator("#menu button", { hasText: "New board" }).click();
+  await page.locator("dialog input").fill("Ideas <b>");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".board-title").textContent === "Ideas <b>");
+  await page.mouse.dblclick(500, 300);
+  await page.locator(".board-edit").pressSequentially("Harbour lantern");
+  await press("Escape");
+  await press("c");
+  await page.mouse.click(900, 300);
+  await page.locator(".board-edit").fill("Storm");
+  await press("Control+Enter");
+  list = await items();
+  check("cards with text", list.length === 2 && list[0].text === "Harbour lantern" && list[1].text === "Storm" && list[0].color === "#ffe27a", list.map((i) => i.text));
+  await press("a");
+  await drag(await centre(list[0]), await centre(list[1]));
+  list = await items();
+  const arrow = list.find((i) => i.type === "arrow");
+  check("an arrow joins two cards", arrow?.from.id === list[0].id && arrow.to.id === list[1].id);
+  await drag(await centre(list[1]), [900, 560]);
+  list = await items();
+  check("a card moves, the arrow stays joined", list[1].y > list[0].y + 150 && list.find((i) => i.type === "arrow").to.id === list[1].id, { y: Math.round(list[1].y - list[0].y) });
+  await press("Control+z");
+  check("undo", Math.abs((await items())[1].y - list[0].y) < 60);
+  await press("Control+y");
+  check("redo", (await items())[1].y === list[1].y);
+  await press("p");
+  await drag([420, 480], [560, 600], 20);
+  await press("Escape", "t");
+  await page.mouse.click(420, 180);
+  await page.locator(".board-edit").fill("A large title");
+  await press("Escape", "f");
+  await drag([340, 130], [1100, 700]);
+  await page.locator(".board-edit.frame").fill("First frame");
+  await press("Enter");
+  list = await items();
+  check("drawing, text and a frame", ["draw", "text", "frame"].every((t) => list.some((i) => i.type === t)) && list.find((i) => i.type === "frame").text === "First frame" && list.find((i) => i.type === "draw").points.length > 8, list.map((i) => i.type));
+  await page.waitForTimeout(100);
+  await shot("cards", ["Paper", "Ink", "Contrast"]);
+  const before = Object.fromEntries(list.map((i) => [i.id, i])), frame = list.find((i) => i.type === "frame"), [tx, ty] = await place(frame.x + 40, frame.y - 10);
+  await drag([tx, ty], [tx + 60, ty + 20]);
+  list = await items();
+  const moved = list.filter((i) => i.type !== "arrow").map((i) => Math.round(i.x - before[i.id].x));
+  check("a frame takes along what is in it", moved.every((d) => d === moved[0] && d > 20), moved);
+  // Resize, colour, select by box, align, copy
+  await press("Escape");
+  const first = list.find((i) => i.text === "Harbour lantern");
+  await page.mouse.click(...await centre(first));
+  const corner = await place(first.x + first.w + 3, first.y + first.h + 3);
+  await drag(corner, [corner[0] + 60, corner[1] + 40]);
+  await page.locator(".board-colors button[title=Blue]").click();
+  let now = (await items()).find((i) => i.id === first.id);
+  check("resize and colour", now.w > first.w + 30 && now.h > first.h + 20 && now.color === "#b0d6ff", { w: Math.round(now.w), h: Math.round(now.h), color: now.color });
+  await press("Escape");
+  const a = await place(now.x - 20, now.y - 12), storm = (await items()).find((i) => i.text === "Storm"), b = await place(storm.x + storm.w + 14, storm.y + storm.h + 14);
+  await drag(a, b);
+  check("select with a box", (await picked()).length >= 3, (await picked()).length);
+  await page.mouse.click(...await centre(now));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await centre(storm));
+  await page.keyboard.up("Shift");
+  await page.locator(".board-pick button[title='Arrange and align']").click();
+  await page.locator("#menu button", { hasText: "Align left" }).click();
+  await settle();
+  list = await items();
+  check("align", list.find((i) => i.id === now.id).x === list.find((i) => i.id === storm.id).x);
+  const count = list.length;
+  await press("Control+g", "Control+d");
+  list = await items();
+  const copies = list.slice(count);
+  check("group and duplicate", copies.length === 2 && copies[0].group && copies[0].group === copies[1].group && copies[0].group !== list.find((i) => i.id === now.id).group);
+  await press("Control+c", "Control+v");
+  check("copy and paste", (await items()).length === count + 4, (await items()).length);
+  await press("Delete");
+  await page.locator(".toast button", { hasText: "Undo" }).last().click();
+  check("delete, and undo from the message", (await items()).length === count + 4);
+  await press("Control+z", "Control+z");
+  await page.evaluate(() => navigator.clipboard.writeText("Pasted words\nsecond line"));
+  await press("Control+v");
+  check("pasted text becomes a card", (await items()).at(-1).text === "Pasted words\nsecond line");
+  await press("ArrowRight", "ArrowRight", "ArrowDown");
+  const nudged = (await items()).at(-1);
+  await press("Control+z");
+  const back = (await items()).at(-1);
+  check("arrow keys move, one undo for all of it", nudged.x - back.x === 16 && nudged.y - back.y === 8);
+  // Search
+  await press("Control+f");
+  await page.keyboard.type("storm");
+  await settle();
+  check("search on the board", /^1 of \d/.test(await page.locator(".board-find output").innerText()), await page.locator(".board-find output").innerText());
+  await shot("search");
+  await press("Escape", "0");
+  await settle();
+  // Present
+  await press("f");
+  await drag([200, 640], [330, 760]);
+  await press("Escape");
+  await press("F5");
+  await page.waitForTimeout(1300);
+  await shot("present", ["Ink"]);
+  const at = await page.locator(".board-show output").innerText();
+  await press("ArrowRight");
+  await page.waitForTimeout(1700);
+  check("present from frame to frame", at === "1 / 2" && (await page.locator(".board-show output").innerText()) === "2 / 2", at);
+  await press("ArrowRight");
+  await page.waitForTimeout(300);
+  check("the presentation ends after the last frame", await page.locator(".board-head").isVisible());
+  // Export
+  const exported = async (format, what) => { await page.locator(".board-head button", { hasText: "Export" }).click(); await page.locator(`dialog input[value=${format}]`).check({ force: true }); if (what) await page.locator("dialog select").first().selectOption(what); return download(() => page.locator("dialog footer .primary").click()); };
+  const [pngName, png] = await exported("png");
+  check("PNG", pngName.endsWith(".png") && png.readUInt32BE(0) === 0x89504e47 && png.readUInt32BE(16) > 1000, `${pngName}, ${png.readUInt32BE(16)}×${png.readUInt32BE(20)}`);
+  if (shots) writeFileSync(join(shots, "export.png"), png);
+  const [, svg] = await exported("svg");
+  const parsed = await page.evaluate((text) => { const doc = new DOMParser().parseFromString(text, "image/svg+xml"); return { bad: !!doc.querySelector("parsererror"), text: doc.documentElement.textContent, scripts: doc.querySelectorAll("script, foreignObject").length }; }, svg.toString());
+  check("SVG", !parsed.bad && /Harbour lantern/.test(parsed.text) && !parsed.scripts);
+  if (shots) writeFileSync(join(shots, "export.svg"), svg);
+  const [, pdf] = await exported("pdf", "frames");
+  check("PDF, a page for each frame", (await PDFDocument.load(pdf)).getPageCount() === 2);
+  if (shots) writeFileSync(join(shots, "export.pdf"), pdf);
+  // Boards
+  await page.locator(".board-title").click();
+  await page.locator("#menu button", { hasText: "Delete this board" }).click();
+  check("a board can be deleted", (await saved()).all.length === 1);
+  await page.locator(".toast button", { hasText: "Undo" }).last().click();
+  check("and brought back", (await saved()).all.length === 2 && (await page.locator(".board-title").innerText()) === "Ideas <b>");
+  // Saved at once, also while typing
+  await page.mouse.dblclick(1200, 180);
+  await page.keyboard.type("Not finished");
+  await page.evaluate(() => folio.flush());
+  await page.reload();
+  await page.waitForSelector("html[data-ready=true]");
+  await openBoard();
+  check("kept after a restart, with what was being typed", (await items()).some((i) => i.text === "Not finished") && (await page.locator(".board-title").innerText()) === "Ideas <b>");
+  await page.evaluate(() => board.close());
+  // Many things: made straight in the database, with bad values in between
+  await page.evaluate(async () => {
+    const colors = ["#ffe27a", "#b0d6ff", "#bfe8b0", null, "#ffb3c7"], words = "harbour lantern storm stone wall captain letter river signal winter engine copper market".split(" ");
+    const list = Array.from({ length: 500 }, (_, i) => ({ id: `n${i}`, type: i % 3 ? "card" : "quote", x: (i % 25) * 260, y: Math.floor(i / 25) * 190, w: 230, h: 160, color: colors[i % 5], size: 15, text: Array.from({ length: 24 }, (_, k) => words[(i * 7 + k * 5) % 13]).join(" "), ...(i % 3 ? {} : { src: { doc: "abc", name: "Report.pdf", page: 1 + (i % 40) } }) }));
+    for (let i = 0; i < 100; i++) list.push({ id: `a${i}`, type: "arrow", from: { id: `n${i}` }, to: { id: `n${i + 26}` }, size: 2, color: null, text: "" });
+    list.push({ id: "bad 1", type: "card" }, { id: "x1", type: "script" }, { id: "x2", type: "arrow", from: { id: "nobody" }, to: { id: "n1" } }, null, { id: "x3", type: "card", x: Infinity, y: NaN, w: -5, text: { a: 1 }, color: "url(x)" });
+    await folio.db.set("board", "many", { id: "many", name: "Many", items: list });
+  });
+  await openBoard();
+  await page.locator(".board-title").click();
+  await page.locator("#menu button", { hasText: "Many" }).click();
+  await settle();
+  const speed = await page.evaluate(async () => {
+    const canvas = document.querySelector(".board-canvas"), r = canvas.getBoundingClientRect(), all = {};
+    const measure = async (name, options) => {
+      const paces = [], gaps = [];
+      let last = performance.now();
+      for (let i = 0; i < 50; i++) { canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: r.left + 600, clientY: r.top + 300, deltaX: i % 20 < 10 ? 40 : -40, deltaY: 0, ...options(i) })); await new Promise(requestAnimationFrame); const now = performance.now(); gaps.push(now - last); last = now; paces.push(board.stats().pace); }
+      paces.sort((a, b) => a - b); gaps.sort((a, b) => a - b);
+      all[name] = { drawn: board.stats().drawn, ms: Math.round(paces[25] * 10) / 10, worst: Math.round(paces[47] * 10) / 10, frame: Math.round(gaps[25]) };
+    };
+    await measure("everything", () => ({}));
+    await measure("zooming", (i) => ({ deltaX: 0, deltaY: i < 25 ? -100 : 100, ctrlKey: true }));
+    return all;
+  });
+  check("500 cards and 100 arrows stay quick", speed.everything.drawn >= 400 && speed.everything.ms < 16 && speed.zooming.ms < 16, speed);
+  await press("0");
+  await settle();
+  await shot("many", ["Paper", "Midnight"]);
+  check("bad values are left out", !(await page.evaluate(async () => { await folio.flush(); return folio.db.get("board", "many"); })).items.some((i) => ["bad 1", "x1", "x2"].includes(i?.id)));
+  for (const how of ["In a grid", "By file and page", /By colou?r/]) {
+    await page.locator(".board-head button", { hasText: "Arrange" }).click();
+    await page.locator("#menu button", { hasText: how }).click();
+    await page.waitForTimeout(900);
+    const cards = (await page.evaluate(async () => { await folio.flush(); return (await folio.db.get("board", "many")).items; })).filter((i) => i.type !== "arrow");
+    check(`arrange: ${how}`, cards.length === 501 && !cards.some((p, i) => cards.some((q, k) => k > i && p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h)));
+  }
+  await shot("by-color");
+} catch (error) { bad++; console.log("FAIL", String(error).split("\n").slice(0, 6).join(" ")); if (shots) await page.screenshot({ path: join(shots, "failure.png") }); }
+check("no errors in the page", errors.length === 0, errors.slice(0, 4).join(" | "));
+await close();
+process.exit(bad ? 1 : 0);

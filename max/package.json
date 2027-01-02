@@ -1,0 +1,107 @@
+{
+  "name": "folio-max",
+  "productName": "Folio Max",
+  "version": "1.0.0",
+  "description": "The PDF reader with everything in it. Offline, private, fast.",
+  "author": "GGProfessional",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "npm run build && playwright test",
+    "dist": "npm run build && electron-builder --win --publish never",
+    "smoke": "node test/smoke.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GGProfessional/PDFreader.git"
+  },
+  "devDependencies": {
+    "@cantoo/pdf-lib": "2.11.1",
+    "@fontsource-variable/hanken-grotesk": "5.2.8",
+    "@playwright/test": "1.66.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "jsqr": "1.4.0",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0"
+  },
+  "overrides": {
+    "tar": "8.1.12",
+    "plist": "6.0.1",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "minimatch@^10.0.0": "11.0.21",
+    "@electron/universal": {
+      "minimatch@^9.0.0": "11.0.21"
+    }
+  },
+  "build": {
+    "appId": "app.folio.max",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "asar": true,
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      }
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "artifactName": "Folio-Max-Setup-${version}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "packElevateHelper": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ]
+    },
+    "npmRebuild": false,
+    "extraFiles": [
+      {
+        "from": "licenses",
+        "to": "licenses"
+      }
+    ]
+  }
+}
